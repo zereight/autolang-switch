@@ -1,0 +1,93 @@
+# 앱(Autolang.app)이 CI에서도 빌드되는지, 올린 릴리스 dmg가 온전한지 확인함.
+# 모델(models/detector.json)은 저장소에 없으므로 최신 릴리스(또는 확인할 릴리스) dmg에서 꺼내 쓰고,
+# 릴리스 본문의 "모델 detector.json sha256 앞 12자리"와 대조함. 배포용 dmg는 여전히 scripts/release.sh로 로컬에서 만듦.
+name: app
+
+on:
+  pull_request:
+    paths:
+      - "mac/**"
+      - ".github/workflows/app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mac/**"
+      - ".github/workflows/app.yml"
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: model from the latest release
+        run: |
+          set -euo pipefail
+          tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          want=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body -q .body | sed -n 's/.*detector.json` sha256 앞 12자리: `\([0-9a-f]\{12\}\)`.*/\1/p')
+          d=$(mktemp -d)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p '*-arm64.dmg' -D "$d"
+          hdiutil attach -quiet "$d"/*.dmg -mountpoint "$d/mnt" -nobrowse -readonly
+          mkdir -p models
+          cp "$d/mnt/Autolang.app/Contents/Resources/detector.json" models/
+          hdiutil detach -quiet "$d/mnt"
+          got=$(shasum -a 256 models/detector.json | cut -c1-12)
+          echo "model from $tag: $got (release notes: ${want:-none})"
+          [ "$got" = "$want" ]
+      - name: build Autolang.app (universal)
+        working-directory: mac
+        run: |
+          set -euo pipefail
+          UNIVERSAL=1 ./scripts/build_app.sh
+          codesign --verify --deep --strict build/Autolang.app
+          archs=$(lipo -archs build/Autolang.app/Contents/MacOS/Autolang)
+          [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/Autolang.app/Contents/Info.plist
+          ditto -c -k --keepParent build/Autolang.app ../Autolang-app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Autolang-app
+          path: Autolang-app.zip
+          retention-days: 14
+
+  release-assets:
+    # 올린 릴리스의 dmg를 받아서 검사함: 체크섬, 아키텍처, 서명, 네트워크 심볼, 버전
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: check release dmgs
+        run: |
+          set -euo pipefail
+          tag=${{ github.event.release.tag_name }}
+          [ -n "$tag" ] || tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)
+          version=${tag#v}
+          d=$(mktemp -d)
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" -D "$d"
+          (cd "$d" && shasum -a 256 -c SHA256SUMS.txt)
+          for arch in arm64 x86_64; do
+            dmg="$d/Autolang-$version-$arch.dmg"
+            hdiutil verify -quiet "$dmg"
+            hdiutil attach -quiet "$dmg" -mountpoint "$d/mnt" -nobrowse -readonly
+            app="$d/mnt/Autolang.app"
+            [ "$(lipo -archs "$app/Contents/MacOS/Autolang")" = "$arch" ]
+            codesign --verify --deep --strict "$app"
+            [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version" ]
+            mac/scripts/check_no_network.sh "$app/Contents/MacOS/Autolang"
+            hdiutil detach -quiet "$d/mnt"
+            echo "ok $tag $arch"
+          done
