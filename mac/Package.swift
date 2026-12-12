@@ -14,5 +14,6 @@ let package = Package(
         .executableTarget(name: "autolang-bench", dependencies: ["AutolangCore"]),
         .executableTarget(name: "AutolangApp", dependencies: ["AutolangCore"]),
         .testTarget(name: "AutolangCoreTests", dependencies: ["AutolangCore"]),
+        .testTarget(name: "AutolangAppTests", dependencies: ["AutolangApp", "AutolangCore"]),
     ]
 )

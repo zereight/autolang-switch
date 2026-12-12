@@ -75,6 +75,8 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
     private var fixRecorder: ShortcutRecorder!
     private let typingBox = NSButton(checkboxWithTitle: "치는 중에 바꾸기 (단어를 다 치기 전에 확실하면 바꿈)", target: nil, action: nil)
     private let loginBox = NSButton(checkboxWithTitle: "로그인할 때 자동으로 실행", target: nil, action: nil)
+    private let indicatorBox = NSButton(checkboxWithTitle: "바뀔 때 커서 근처에 잠깐 표시 (가, A)", target: nil, action: nil)
+    private let statsLabel = NSTextField(wrappingLabelWithString: "")
     private let diagBox = NSButton(checkboxWithTitle: "진단 기록 남기기 (입력한 글자는 남지 않음)", target: nil, action: nil)
     private let appsTable = NSTableView()
     private let wordsTable = NSTableView()
@@ -103,11 +105,22 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
         typingBox.isHidden = !app.typingSwitchAvailable
         loginBox.state = app.loginItemEnabled ? .on : .off
         diagBox.state = Diag.shared.enabled ? .on : .off
+        indicatorBox.state = app.indicator.enabled ? .on : .off
+        statsLabel.stringValue = Self.statsText(app.stats, today: app.today)
         apps = app.appRules
         words = tap.session.learnedWords
         appsTable.reloadData()
         wordsTable.reloadData()
         wordsCount.stringValue = words.isEmpty ? "기억한 단어가 없어요" : "\(words.count)개"
+    }
+
+    static func statsText(_ s: UsageStats, today: String) -> String {
+        guard s.converted + s.reverted + s.fixed > 0 else { return "아직 센 것이 없어요. 바꿔 준 횟수만 세고 입력한 글자는 남기지 않아요." }
+        return """
+        고쳐 준 단어 \(s.converted.formatted())개 (오늘 \(s.dayConverted(today: today))개) · \(s.savedTimeText) 절약
+        잘못 바꿔서 되돌린 횟수 \(s.reverted.formatted())번 · 안 바뀌어서 직접 고친 횟수 \(s.fixed.formatted())번
+        \(s.since)부터 셈. 절약 시간은 단어를 지우고 한/영 키를 누르고 다시 치는 키 수에 키 하나 0.2초로 어림한 값이에요.
+        """
     }
 
     // MARK: 화면
@@ -179,7 +192,8 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
             recorder.onChange = { [unowned self] in app.setShortcut(key, $0) }
             recorder.onRecording = { [unowned self] in app.tap?.shortcutsSuspended = $0 }
         }
-        for (box, action) in [(typingBox, #selector(tapTyping)), (loginBox, #selector(tapLogin)), (diagBox, #selector(tapDiag))] {
+        for (box, action) in [(typingBox, #selector(tapTyping)), (loginBox, #selector(tapLogin)), (diagBox, #selector(tapDiag)),
+                              (indicatorBox, #selector(tapIndicator))] {
             box.target = self
             box.action = action
         }
@@ -193,9 +207,16 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
             row([onOffLabel, onOffRecorder, button("기본값", #selector(resetOnOff))]),
             label("단추를 누른 뒤 새 키 조합을 누르세요. ⌘ ⌃ ⌥ 중 하나가 들어가야 하고, Esc로 취소해요.", dim: true, size: 12),
             label("동작", size: 13).bold(),
-            typingBox, loginBox,
+            typingBox, indicatorBox, loginBox,
             row([diagBox, button("기록 보기", #selector(showDiag))]),
+            label("사용 통계", size: 13).bold(),
+            statsLabel,
+            button("통계 지우기", #selector(resetStats)),
         ])
+        statsLabel.font = .systemFont(ofSize: 12)
+        statsLabel.textColor = .secondaryLabelColor
+        statsLabel.isSelectable = false
+        statsLabel.preferredMaxLayoutWidth = 490
         let appsPage = page([
             label("기본 설정과 다르게 켜거나 끈 앱이에요. 그림·사진·영상·음악·게임·원격 접속 앱은 처음부터 꺼져 있어요.", dim: true, size: 12),
             table(appsTable, columns: [("app", "앱", 250), ("state", "Autolang", 210)]),
@@ -216,7 +237,7 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
             tabs.addTabViewItem(item)
         }
         tabs.translatesAutoresizingMaskIntoConstraints = false
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 400),
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 470),
                          styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         w.title = "Autolang 설정"
         w.isReleasedWhenClosed = false
@@ -264,6 +285,8 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
     @objc private func tapTyping() { app.toggleTypingSwitch() }
     @objc private func tapLogin() { app.toggleLoginItem() }
     @objc private func tapDiag() { app.toggleDiagnostics() }
+    @objc private func tapIndicator() { app.toggleIndicator() }
+    @objc private func resetStats() { app.resetStats() }
     @objc private func showDiag() { app.showDiagnostics() }
 
     @objc private func addApp() {
