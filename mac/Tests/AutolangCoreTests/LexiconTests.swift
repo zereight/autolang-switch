@@ -7,7 +7,7 @@ final class LexiconTests: XCTestCase {
         english: ["low", "api", "pi", "work", "react", "git", "go", "bb", "tr", "tlv", "ui", "push"],
         chat: ["ㅋㅋ", "ㅠㅠ", "ㄱㅅ"],
         tailKeys: ["rk", "fh", "fmf", "dmfh", "goTdj", "dms", "Rkwl", "gownj"],
-        shortKo: ["dh", "dl", "soRj", "sork"],
+        shortKo: ["dh", "dl", "soRj", "sork", "zz"],
         shortEn: ["ci", "the", "and"],
         contextWords: ["도", "로", "또"]
     )
@@ -332,6 +332,22 @@ final class LexiconSessionTests: XCTestCase {
         XCTAssertEqual(s.mode, .ko)
         XCTAssertEqual(s.lastLexicon?.stem, 0)
         XCTAssertEqual(s.lastLexicon?.tail, 2)
+    }
+
+    func testChatJamoInEnglishModeBecomesKorean() {
+        // zz=ㅋㅋ는 구어체 한국어에서 흔하고 영어에서 드물어서 짧은 한국어 목록에 들어감 (autolang/lexicon.py의 chat_korean_keys). dd=ㅇㅇ는 영어로도 써서 목록에 없음
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "low zz ")
+        XCTAssertEqual(f.text, "low ㅋㅋ ")
+        XCTAssertEqual(s.mode, .ko)
+        f.type(s, "dh ")
+        XCTAssertEqual(f.text, "low ㅋㅋ 오 ")
+        let t = session(.en)
+        var g = FakeField()
+        g.type(t, "dd ZZ ")
+        XCTAssertEqual(g.text, "dd ZZ ")
+        XCTAssertEqual(t.mode, .en)
     }
 
     func testShortKoreanWordAtEndOfClause() {

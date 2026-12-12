@@ -264,6 +264,7 @@ def main() -> None:
     det.lexicon = Lexicon.build(
         en_words + DEV_EVAL, ko_words,
         ko_counts=load_counts_file(args.ko, KO_WORD), en_counts=load_counts_file(args.en, EN_WORD),
+        chat_counts=load_counts_file(extra[0], KO_TOKEN) if extra else None,
     )
     print(f"lexicon: english={len(det.lexicon.english)} chat={len(det.lexicon.chat)} tails={len(det.lexicon.tail_keys)}"
           f" short_ko={len(det.lexicon.short_ko)} short_en={len(det.lexicon.short_en)} free_stems={len(det.lexicon.free_stems)} dev_abbr={len(det.lexicon.dev_abbr)}")

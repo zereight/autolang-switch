@@ -8,6 +8,7 @@
 3. 영문 모드로 친 짧은 한국어 단어 (`dh`=오, `dl`=이, `soRj`=내꺼): 두 글자 입력은 철자로 구분할 수 없어서(트리는 모두 P(KO) 0.68) 한국어와
    영어의 상대 빈도로 판정함. 한국어에서 흔하고 영어에서 거의 안 나오는 키(`dh`)만 바꾸고, `go`=해, `so`=내는 영어가 훨씬 흔해서 그대로 둠.
    네 글자는 `내가`(sork 0.76), `내꺼`(soRj 0.18)처럼 흔한 말도 트리가 못 잡아서 더 낮은 횟수 기준으로 같은 계산을 함.
+   채팅 자모(`zz`=ㅋㅋ, `gg`=ㅎㅎ, `nn`=ㅜㅜ)도 구어체 말뭉치 횟수로 같은 계산을 해서 같은 목록에 넣음 (chat_korean_keys). `dd`=ㅇㅇ, `rt`=ㄱㅅ, `bb`=ㅠㅠ는 영어로도 써서 그대로 둠.
 5. 영어 단어 바로 뒤에 떨어져 온 조사와 부사 (`ci eh`=ci 도, `api fh`=api 로, `ci Eh`=ci 또): 한국어에서 조사는 앞말에 붙어 쓰이므로 단독 빈도(`도` 300회,
    영어 `eh` 7.5만 회)로는 영어가 이기지만, 영어 단어 바로 뒤라면 한국어로 봄. 키 문자열이 아니라 한글로 읽은 결과로 맞춰서 Shift 모양이 다른 입력(`Eh`, `FH`)도 잡음.
    이 판정은 앞 단어를 알아야 해서 Session(Swift)이 하고, 여기서는 대상 낱말 목록만 저장함.
@@ -72,6 +73,14 @@ SHORT_KO_MAX_KEYS = 4
 SHORT_KO_MIN_COUNT = 1000
 SHORT_KO_MIN_COUNT_4KEYS = 30
 SHORT_KO_MIN_RATIO = 1000.0
+# 영문 모드로 친 채팅 자모(zz=ㅋㅋ, gg=ㅎㅎ, nn=ㅜㅜ)를 한글로 바꾸는 조건: 구어체 말뭉치(NSMC)에서 이 횟수 이상 나오고 상대 빈도 비율이 SHORT_KO_MIN_RATIO 이상.
+# 키 하나(z, g)와 Shift가 든 키(WWW=ㅉㅉㅉ)는 빼고, 개발 약어와 명령(ws=ㅈㄴ, fd=ㄹㅇ)도 뺌. 영어 사전은 잡음 단어(zz, gg)가 섞여 있어 기준으로 쓰지 않고 빈도 비율에 맡김.
+# 영어로도 쓰는 bb(695배), dd(27배), ee, mm, rt는 비율이 모자라 그대로 둠.
+# 영어 말뭉치 토큰 중 바뀌는 것은 zz 288 + gg 281 = 0.00008% (scripts/eval_roundtrip.py 문장 성공률 영문 시작 0.785 -> 0.830, 한글 시작 0.842 -> 0.863)
+CHAT_KO_MIN_COUNT = 30
+CHAT_KO_MIN_KEYS = 2
+# 영어 자막 말뭉치에는 없지만 개발에서 쓰는 약어 (fd=ㄹㅇ: file descriptor)
+CHAT_KEEP = frozenset("fd".split())
 # 한글 모드로 친 짧은 영어 단어(키 2~3개)를 영어로 되돌리는 조건: 한글로 읽은 것이 한국어 목록에 없고(`챠`), 영어 자막에서 이 횟수 이상 나옴.
 # 오탐은 목록에 없는(드문) 한국어 중 키 2~3개짜리의 4.5%(14/313, 앳 쵸 래 ...)이고, 흔한 한국어는 목록에 있어서 걸리지 않음 (scripts/eval_mixed.py)
 SHORT_EN_MIN_KEYS = 2
@@ -206,6 +215,21 @@ class Lexicon:
         return frozenset(keys)
 
     @staticmethod
+    def chat_korean_keys(chat_counts: dict[str, int], en_counts: dict[str, int]) -> frozenset[str]:
+        """구어체 한국어에서 흔하고 영어에서 거의 안 나오는 채팅 자모의 키 (zz=ㅋㅋ, zzz=ㅋㅋㅋ, gg=ㅎㅎ, nn=ㅜㅜ)."""
+        n_ko, n_en = sum(chat_counts.values()), sum(en_counts.values())
+        keys = set()
+        for w, c in chat_counts.items():
+            if c < CHAT_KO_MIN_COUNT or not w or not all(is_loose_jamo(ch) for ch in w):
+                continue
+            k = ko_to_en(w)
+            if len(k) < CHAT_KO_MIN_KEYS or k != k.lower() or k in DEV_KEEP or k in DEV_ABBR or k in CHAT_KEEP:
+                continue
+            if (c / n_ko) / ((en_counts.get(k, 0) + 0.5) / n_en) >= SHORT_KO_MIN_RATIO:
+                keys.add(k)
+        return frozenset(keys)
+
+    @staticmethod
     def short_english_keys(en_counts: dict[str, int], ko_words: list[str]) -> frozenset[str]:
         """한글로 읽으면 온전한 음절인데 한국어 목록에 없고, 영어 자막에서 흔한 짧은 영어 단어의 키 (소문자)."""
         vocab = set(ko_words)
@@ -261,11 +285,14 @@ class Lexicon:
         tails: tuple[str, ...] = DEFAULT_TAILS,
         ko_counts: dict[str, int] | None = None,
         en_counts: dict[str, int] | None = None,
+        chat_counts: dict[str, int] | None = None,
     ) -> Lexicon:
         # SHORT_STEMS는 정의상 영어 약어라서 단어 목록에 없어도 사전에 넣음 (js, py, ux, vm)
         english = frozenset(w.lower() for w in en_words if len(w) >= 2) | frozenset(SHORT_STEMS) | frozenset(DEV_ABBR)
         chat = frozenset(w for w in ko_words if w and all(is_loose_jamo(c) for c in w))
         short_ko = cls.short_korean_keys(ko_counts, en_counts) if ko_counts and en_counts else frozenset()
+        if chat_counts and en_counts:
+            short_ko |= cls.chat_korean_keys(chat_counts, en_counts)
         short_en = cls.short_english_keys(en_counts, ko_words) if en_counts else frozenset()
         if ko_counts:
             short_en |= cls.dev_abbr_short_keys(ko_counts, chat)
