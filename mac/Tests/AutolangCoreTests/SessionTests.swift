@@ -79,7 +79,7 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(g.text, "zz ")
     }
 
-    func testToggleRightAfterConversionUndoesAndRemembers() {
+    func testToggleRightAfterConversionUndoesWithoutRemembering() {
         let s = session(.en)
         var f = FakeField()
         f.type(s, "dkssud ")
@@ -87,8 +87,64 @@ final class SessionTests: XCTestCase {
         if let e = s.toggle() { f.apply(e) }
         XCTAssertEqual(f.text, "dkssud ")
         XCTAssertEqual(s.mode, .en)
+        XCTAssertEqual(s.learnedCount, 0)
+        // 한/영 키는 다음 단어를 반대 언어로 치려고 누르는 일이 많아서 기억하지 않음: 같은 단어는 다시 바꿈
+        f.type(s, "dkssud ")
+        XCTAssertEqual(f.text, "dkssud 안녕 ")
+    }
+
+    func testToggleTwiceRightAfterConversionRedoesIt() {
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "dkssud ")
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "dkssud ")
+        // 되돌린 직후 한/영 키를 또 누르면 되돌리기를 취소함
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "안녕 ")
+        XCTAssertEqual(s.mode, .ko)
+        XCTAssertEqual(s.learnedCount, 0)
+        // 세 번째는 다시 되돌림
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "dkssud ")
+        XCTAssertEqual(s.mode, .en)
+    }
+
+    func testToggleAfterUndoAndMoreTypingOnlySwitchesMode() {
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "dkssud ")
+        if let e = s.toggle() { f.apply(e) }
+        f.type(s, "hi")
+        // 되돌린 뒤 글자를 쳤으면 한/영 키는 평소처럼 지금 단어만 다시 씀
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "dkssud ㅗㅑ")
+        XCTAssertEqual(s.mode, .ko)
+    }
+
+    func testFixLastRightAfterConversionUndoesAndRemembers() {
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "dkssud ")
+        if let e = s.fixLast() { f.apply(e) }
+        XCTAssertEqual(f.text, "dkssud ")
+        XCTAssertEqual(s.mode, .en)
         f.type(s, "dkssud ")
         XCTAssertEqual(f.text, "dkssud dkssud ")
+    }
+
+    func testToggleRedoRestoresAFixedWord() {
+        let s = session(.ko)
+        var f = FakeField()
+        f.type(s, "ios ")
+        if let e = s.fixLast() { f.apply(e) }  // ㅑㅐㄴ을 ios로 고치고 기억함
+        XCTAssertEqual(f.text, "ios ")
+        if let e = s.toggle() { f.apply(e) }  // 되돌리면 고친 것도 잊음
+        XCTAssertEqual(f.text, "ㅑㅐㄴ ")
+        XCTAssertTrue(s.convertWords.isEmpty)
+        if let e = s.toggle() { f.apply(e) }  // 다시 누르면 고친 것과 기억이 돌아옴
+        XCTAssertEqual(f.text, "ios ")
+        XCTAssertEqual(s.convertWords, ["ko:ios": .en])
     }
 
     func testToggleMidWordRerendersCurrentWord() {
@@ -160,7 +216,7 @@ final class SessionTests: XCTestCase {
         var f = FakeField()
         f.type(s, "ios.com ")
         XCTAssertEqual(f.text, "ios.com ")
-        if let e = s.toggle() { f.apply(e) }
+        if let e = s.fixLast() { f.apply(e) }
         XCTAssertEqual(f.text, "ㅑㅐㄴ.채ㅡ ")
         XCTAssertEqual(s.mode, .ko)
         f.type(s, "ios.com ")
@@ -207,7 +263,7 @@ final class SessionTests: XCTestCase {
         var f = FakeField()
         XCTAssertTrue(s.learnedWords.isEmpty)
         f.type(s, "dkssud ")
-        if let e = s.toggle() { f.apply(e) }  // 안녕으로 바뀐 직후 되돌림: 친 그대로 기억함
+        if let e = s.fixLast() { f.apply(e) }  // 안녕으로 바뀐 직후 되돌림: 친 그대로 기억함
         s.setMode(.ko)
         f.type(s, "ios ")
         if let e = s.fixLast() { f.apply(e) }  // 바뀌지 않고 끝난 ㅑㅐㄴ을 ios로 고침
@@ -224,7 +280,7 @@ final class SessionTests: XCTestCase {
         let s = session(.en)
         var f = FakeField()
         f.type(s, "dkssud ")
-        if let e = s.toggle() { f.apply(e) }
+        if let e = s.fixLast() { f.apply(e) }
         s.setMode(.ko)
         f.type(s, "ios ")
         if let e = s.fixLast() { f.apply(e) }
