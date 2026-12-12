@@ -166,13 +166,28 @@ public final class Lexicon: Decodable, @unchecked Sendable {
         let n = chars.count
         if n < 3 || english.contains(keys.lowercased()) { return nil }
         var best: Split?
+        // 한글 모드에서만 봄: 영문 모드는 오판이 적고(0.024%), 막으면 gpt를·cmd에서 같은 개발 용어가 안 나뉨
+        let wholeSyllables = mode == .ko && Self.isSyllables(Dubeolsik.toHangul(keys))
         for i in 2..<n {
             let tail = String(chars[i...])
             guard isTail(tail) else { continue }
             let stem = String(chars[..<i])
-            if isStem(stem, mode: mode, predict: predict) { best = Split(stem: stem, tail: tail) }
+            if isStem(stem, mode: mode, predict: predict), !(wholeSyllables && koreanStart(stem)) {
+                best = Split(stem: stem, tail: tail)
+            }
         }
         return best ?? freeSplit(chars, mode: mode, predict: predict)
+    }
+
+    /// 한글 모드로 친 토큰 전체가 온전한 한글로 읽힐 때, 앞부분이 흔한 한국어 어절의 시작으로 읽혀 나누면 안 되는가 (`믿을`=ale+을, `책을`=cor+을).
+    /// 앞부분이 온전한 음절로 읽히고 freeStems(한국어 어절 시작으로 드문 영어 단어)에 없으면 참. 약어 모양(TC)과
+    /// freeStems가 없는 예전 모델 파일에서는 거짓. autolang/lexicon.py의 korean_start와 같은 계산임
+    func koreanStart(_ stem: String) -> Bool {
+        if freeStems.isEmpty || acronymShape(stem) { return false }
+        let hangul = Dubeolsik.toHangul(stem)
+        guard Self.isSyllables(hangul) else { return false }
+        let low = stem.lowercased()
+        return !(freeStems.contains(low) && hangul == Dubeolsik.toHangul(low))
     }
 
     /// 온전한 한글 음절로만 된 글자 (낱자모가 없음)
