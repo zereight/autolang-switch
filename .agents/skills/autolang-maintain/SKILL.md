@@ -22,12 +22,13 @@ CI가 못 하는 것을 로컬에서 확인함. CI가 붙는 변경이면 `gh pr
 | 메뉴 등 화면 | 테스트로 못 잡음. `mac/scripts/build_app.sh`로 빌드해서 메뉴를 직접 열어 봄 |
 
 - `swift`는 PATH의 것(swiftly 5.6.3)이 아니라 `/usr/bin/swift`를 씀. Package가 tools 5.9를 요구해서 5.6.3은 읽지 못함
-- 마지막으로 확인했을 때: Swift 71개 통과(3개 건너뜀), Python 64개 통과(모델이 없으면 8개 건너뜀), 이 PC에는 `xcodegen`이 없어서 iOS 시험은 못 돌림
+- 마지막으로 확인했을 때(0.1.9, 모델을 둔 상태): Swift 123개 실패 0, Python 97개 통과. 이 PC에는 `xcodegen`이 없어서 iOS 시험은 못 돌림
 
 ## 2. PR과 머지
 
 1. 브랜치 `t3/<이름>`으로 push하고 `gh pr create --base main`. 체크가 붙었으면 `gh pr checks <번호> --watch`로 결과를 확인함. 커밋과 PR에 Co-authored-by를 붙이지 않음
 2. 머지는 `gh pr merge <번호> --rebase` (머지 커밋을 만들지 않음). 브랜치는 지우지 않음
+3. 다른 PR 위에 쌓은 PR은 아래 PR을 rebase 머지하면 커밋 해시가 달라져 충돌로 표시됨. 남은 커밋을 `main` 위로 옮긴 새 브랜치로 PR을 다시 열고(강제 푸시하지 않음) 예전 PR은 닫음. 예전 브랜치 끝과 `git diff`가 비는지 확인함 (#15·#16·#17 → #19)
 
 ## 3. 릴리스
 
@@ -38,7 +39,7 @@ CI가 못 하는 것을 로컬에서 확인함. CI가 붙는 변경이면 `gh pr
 3. PR을 머지한 뒤 `git fetch origin && git switch --detach origin/main`. `release.sh`는 HEAD가 `origin/main`에 있고 작업 트리가 깨끗해야(추적하지 않는 파일 포함) 동작함
 4. `models/detector.json`이 있는지 확인 (아래 4번)
 5. `cd mac && PUBLISH=1 ./scripts/release.sh`. 먼저 `DRAFT=1`로 올려 보면 공개 전에 확인할 수 있음. 같은 버전의 초안은 `REPLACE_DRAFT=1`로 다시 만듦
-6. 확인: `gh release view v<버전> --json isDraft,targetCommitish,assets`에서 초안이 아니고, target이 `git rev-parse origin/main`과 같고, dmg 2개와 `SHA256SUMS.txt`가 있어야 함
+6. 확인: `gh release view v<버전> --json isDraft,targetCommitish,assets`에서 초안이 아니고, target이 `git rev-parse origin/main`과 같고, arm64 dmg 1개와 `SHA256SUMS.txt`가 있어야 함
 
 서명: 키체인에 Developer ID 인증서와 `notarytool` 프로필(`autolang`)이 있으면 `SIGN_IDENTITY`, `NOTARY_PROFILE`을 줘서 공증함 (`security find-identity -v -p codesigning`). 없으면 ad-hoc 서명 빌드가 되고, 릴리스 본문이 `xattr` 안내를 붙여 줌. 마지막으로 확인했을 때는 Apple Development 인증서만 있었음
 
