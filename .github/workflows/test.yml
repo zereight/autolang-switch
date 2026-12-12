@@ -1,0 +1,46 @@
+# PR과 main push에서 단위 시험을 돌림. 모델(models/detector.json)과 데이터(data/)는 저장소에 없으므로
+# 그것이 필요한 시험은 건너뜀 (Swift 3개, Python 8개). 판정 모델이 바뀌는 변경은 로컬 벤치마크로 확인함.
+# iOS 시험(ios/scripts/test.sh)은 시뮬레이터가 필요해서 CI에서 돌리지 않음.
+# 비공개 저장소의 macOS 실행 시간은 배수로 차감되므로 관련 경로가 바뀔 때만 돌리고, 같은 PR의 이전 실행은 취소함.
+name: test
+
+on:
+  pull_request:
+    paths:
+      - "mac/**"
+      - "autolang/**"
+      - "tests/**"
+      - ".github/workflows/test.yml"
+  push:
+    branches: [main]
+    paths:
+      - "mac/**"
+      - "autolang/**"
+      - "tests/**"
+      - ".github/workflows/test.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: swift test
+        working-directory: mac
+        run: swift test
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: unittest
+        run: python3 -I -m unittest discover -s tests -t .

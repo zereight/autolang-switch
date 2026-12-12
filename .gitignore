@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+data/
+models/
+*.bin
+mac/.build/
+mac/.swiftpm/
+mac/build/
+mac/dist/
+ios/*.xcodeproj/
+ios/build*/
+ios/App/Info.plist
+ios/Keyboard/Info.plist

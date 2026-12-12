@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Autolang.app을 만듦. SIGN_IDENTITY가 없으면 ad-hoc 서명함(빌드마다 손쉬운 사용 권한을 다시 줘야 할 수 있음).
+#   SIGN_IDENTITY="Apple Development: ..." ./scripts/build_app.sh
+#   SIGN_IDENTITY="Developer ID Application: 이름 (팀ID)" ...: 배포용. 공증은 scripts/release.sh가 함
+#   INSTALL=1 ...: /Applications/Autolang.app으로도 복사함 (로그인 시 자동 실행은 이 위치에서 켜는 것이 안전함)
+#   UNIVERSAL=1 ...: arm64와 x86_64를 한 실행 파일에 넣음 (배포용, scripts/release.sh가 씀)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+model=../models/detector.json
+[ -f "$model" ] || { echo "missing $model: run scripts/train.py first" >&2; exit 1; }
+if [ "${UNIVERSAL:-}" = 1 ]; then
+    xcrun swift build -c release --arch arm64 --arch x86_64 --product AutolangApp
+    bin=.build/apple/Products/Release/AutolangApp
+else
+    xcrun swift build -c release --product AutolangApp
+    bin=.build/release/AutolangApp
+fi
+app=build/Autolang.app
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$bin" "$app/Contents/MacOS/Autolang"
+cp Resources/Info.plist "$app/Contents/Info.plist"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp "$model" "$app/Contents/Resources/detector.json"
+# 인증서로 서명할 때는 공증에 필요한 보안 타임스탬프를 붙임 (ad-hoc 서명은 타임스탬프를 받을 수 없음)
+stamp=()
+[ -n "${SIGN_IDENTITY:-}" ] && [ "$SIGN_IDENTITY" != - ] && stamp=(--timestamp)
+codesign --force --options runtime ${stamp[@]+"${stamp[@]}"} --sign "${SIGN_IDENTITY:--}" "$app"
+./scripts/check_no_network.sh "$app/Contents/MacOS/Autolang"
+echo "built $app ($(lipo -archs "$app/Contents/MacOS/Autolang"))"
+if [ "${INSTALL:-}" = 1 ]; then
+    rm -rf /Applications/Autolang.app
+    ditto "$app" /Applications/Autolang.app
+    echo "installed /Applications/Autolang.app"
+fi

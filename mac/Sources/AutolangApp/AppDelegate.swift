@@ -1,0 +1,290 @@
+import AppKit
+import ApplicationServices
+import AutolangCore
+import ServiceManagement
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    let sources = InputSources()
+    let defaults = UserDefaults.standard
+    /// 모델에 치는 중 바꾸기용 앞부분 트리가 있는지
+    var typingSwitchAvailable = false
+    var tap: KeyTap?
+    /// 사용자가 끈 앱과, 기본으로 꺼지는 앱 중 사용자가 켠 앱
+    lazy var userOff = Set(defaults.stringArray(forKey: "excludedApps") ?? [])
+    lazy var userOn = Set(defaults.stringArray(forKey: "includedApps") ?? [])
+    var foreignSource = false
+    var wasActive = false
+    var permissionTimer: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let detector = loadDetector() else {
+            fail("판정 모델(detector.json)을 찾지 못했어요")
+            return
+        }
+        Diag.shared.log("start \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "?") trusted=\(AXIsProcessTrusted())")
+        let session = Session(mode: .en, detector: detector)
+        typingSwitchAvailable = detector.supportsTypingSwitch
+        session.keptAsTyped = Set(defaults.stringArray(forKey: "keptAsTyped") ?? [])
+        let saved = defaults.dictionary(forKey: "convertWords") as? [String: String] ?? [:]
+        session.convertWords = saved.compactMapValues(InputMode.init(rawValue:))
+        // 치는 중 바꾸기: 처음에는 켬. 모델에 앞부분 트리가 없으면 켜도 동작하지 않음
+        session.typingSwitch = defaults.object(forKey: "typingSwitch") as? Bool ?? true
+        let tap = KeyTap(session: session)
+        if let s = defaults.string(forKey: "shortcut.onOff").flatMap(Shortcut.init) { tap.onOffShortcut = s }
+        if let s = defaults.string(forKey: "shortcut.fixLast").flatMap(Shortcut.init) { tap.fixShortcut = s }
+        tap.onModeChange = { [weak self] _ in self?.refresh() }
+        tap.onToggleEnabled = { [weak self] in self?.toggleEnabled() }
+        tap.onLearn = { [weak self] in
+            self?.saveLearned()
+            self?.refresh()
+        }
+        self.tap = tap
+
+        sources.isActive = { [weak self] in self?.isActive ?? false }
+        sources.onToggle = { [weak self] in self?.tap?.toggle() }
+        sources.onForeign = { [weak self] foreign in
+            guard self?.foreignSource != foreign else { return }
+            self?.foreignSource = foreign
+            self?.updateActive()
+        }
+        sources.start()
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            self?.tap?.reset("app switch")
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Diag.shared.log("front app -> \(app?.bundleIdentifier ?? "?")")
+            self?.updateActive()
+        }
+        updateActive()
+        startTapWhenTrusted()
+    }
+
+    func loadDetector() -> Detector? {
+        let env = ProcessInfo.processInfo.environment["AUTOLANG_MODEL"].map { URL(fileURLWithPath: $0) }
+        guard let url = env ?? Bundle.main.url(forResource: "detector", withExtension: "json") else { return nil }
+        return try? Detector(contentsOf: url)
+    }
+
+    func startTapWhenTrusted() {
+        let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        if AXIsProcessTrustedWithOptions(prompt), tap?.start() == true {
+            updateActive()
+            return
+        }
+        refresh()
+        // 권한을 허용할 때까지 2초마다 다시 시도함
+        permissionTimer?.invalidate()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
+            if AXIsProcessTrusted(), self?.tap?.start() == true {
+                t.invalidate()
+                self?.updateActive()
+            }
+        }
+    }
+
+    var frontApp: NSRunningApplication? { NSWorkspace.shared.frontmostApplication }
+
+    /// 앱이 꺼져 있는 이유. 켜져 있으면 nil
+    func offReason(_ app: NSRunningApplication?) -> String? {
+        guard let app, let id = app.bundleIdentifier else { return nil }
+        if userOff.contains(id) { return "직접 끔" }
+        if userOn.contains(id) { return nil }
+        return AppRules.defaultOffReason(bundleID: id, url: app.bundleURL).map { "\($0) 앱이라 기본으로 꺼짐" }
+    }
+
+    var isActive: Bool { tap.map { $0.isRunning && $0.enabled && !$0.paused } ?? false }
+
+    /// 쉬는지 다시 계산함. 켜지고 꺼질 때 입력 소스를 주고받음
+    func updateActive() {
+        guard let tap else { return }
+        let paused = foreignSource || offReason(frontApp) != nil
+        if tap.paused != paused { Diag.shared.log("paused=\(paused) foreignSource=\(foreignSource)") }
+        tap.paused = paused
+        let active = isActive
+        if active != wasActive {
+            wasActive = active
+            if active {
+                // 넘겨받음: macOS 한국어 입력기가 켜져 있었으면 한글 모드로 시작하고 입력 소스는 ABC로 바꿈
+                let ko = sources.currentIsKorean
+                tap.session.setMode(ko ? .ko : .en)
+                if sources.hasLatin { sources.selectLatin() }
+                Diag.shared.log("take over input, mode=\(tap.session.mode)")
+            } else if !foreignSource && tap.session.mode == .ko {
+                // 넘겨줌: 한글 모드였으면 macOS 한국어 입력기로 이어서 칠 수 있게 함
+                sources.selectKorean()
+                Diag.shared.log("hand over input to Korean input source")
+            }
+        }
+        refresh()
+    }
+
+    func saveLearned() {
+        guard let session = tap?.session else { return }
+        defaults.set(Array(session.keptAsTyped).sorted(), forKey: "keptAsTyped")
+        defaults.set(session.convertWords.mapValues(\.rawValue), forKey: "convertWords")
+    }
+
+    func fail(_ message: String) {
+        statusItem.button?.title = "!"
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: message, action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        statusItem.menu = menu
+    }
+
+    var loginItemEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    func refresh() {
+        guard let tap else { return }
+        let running = tap.isRunning
+        // 벤치마크 도구가 이 제목으로 모드를 읽음: 동작 중이면 "가" 또는 "A"
+        statusItem.button?.title = !running ? "!" : isActive ? (tap.session.mode == .ko ? "가" : "A") : "가A"
+        statusItem.button?.toolTip = "Autolang"
+
+        let menu = NSMenu()
+        if !running {
+            menu.addItem(item("손쉬운 사용 권한을 허용해 주세요…", #selector(openAccessibility)))
+        } else if !sources.hasLatin {
+            menu.addItem(NSMenuItem(title: "ABC 자판을 추가해야 동작해요", action: nil, keyEquivalent: ""))
+        }
+        let state = !tap.enabled ? "꺼짐" : tap.paused ? "쉬는 중" : "켜짐"
+        menu.addItem(NSMenuItem(title: "Autolang \(state) · \(tap.session.mode == .ko ? "한글 (가)" : "영어 (A)")",
+                                action: nil, keyEquivalent: ""))
+        menu.addItem(item("\(tap.enabled ? "끄기" : "켜기")  \(tap.onOffShortcut.display)", #selector(toggleEnabled)))
+        if let app = frontApp, let id = app.bundleIdentifier, id != Bundle.main.bundleIdentifier {
+            let name = app.localizedName ?? id
+            if let reason = offReason(app) {
+                menu.addItem(item("\(name)에서 켜기 (\(reason))", #selector(toggleApp)))
+            } else {
+                menu.addItem(item("\(name)에서 끄기", #selector(toggleApp)))
+            }
+        }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "마지막 단어 고치기  \(tap.fixShortcut.display)", action: nil, keyEquivalent: ""))
+        if tap.session.learnedCount > 0 {
+            menu.addItem(learnedItem(tap.session))
+            menu.addItem(item("기억한 단어 \(tap.session.learnedCount)개 잊기", #selector(forgetLearned)))
+        }
+        if typingSwitchAvailable {
+            let typing = item("치는 중에 바꾸기", #selector(toggleTypingSwitch))
+            typing.state = tap.session.typingSwitch ? .on : .off
+            menu.addItem(typing)
+        }
+        let login = item("로그인 시 자동 실행", #selector(toggleLoginItem))
+        login.state = loginItemEnabled ? .on : .off
+        menu.addItem(login)
+        menu.addItem(.separator())
+        menu.addItem(item(Diag.shared.enabled ? "진단 기록 끄기" : "진단 기록 켜기", #selector(toggleDiagnostics)))
+        if FileManager.default.fileExists(atPath: Diag.shared.url.path) {
+            menu.addItem(item("진단 기록 보기", #selector(showDiagnostics)))
+        }
+        if Diag.shared.enabled {
+            menu.addItem(NSMenuItem(title: "진단 기록에는 입력한 글자가 남지 않아요", action: nil, keyEquivalent: ""))
+        }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "바뀐 직후 한/영 키를 누르면 되돌려요", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "외부로 아무것도 보내지 않아요", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        statusItem.menu = menu
+    }
+
+    func item(_ title: String, _ action: Selector) -> NSMenuItem {
+        let it = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        it.target = self
+        return it
+    }
+
+    /// 기억한 단어를 되돌린 단어와 직접 고친 단어로 나눠 보여 주는 하위 메뉴. 단어를 누르면 그 단어만 잊음
+    func learnedItem(_ session: Session) -> NSMenuItem {
+        let words = session.learnedWords
+        let sub = NSMenu()
+        func section(_ title: String, _ rows: [(word: LearnedWord, title: String)]) {
+            guard !rows.isEmpty else { return }
+            if sub.numberOfItems > 0 { sub.addItem(.separator()) }
+            sub.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+            for row in rows {
+                let it = item(row.title, #selector(forgetWord(_:)))
+                it.representedObject = row.word
+                it.indentationLevel = 1
+                sub.addItem(it)
+            }
+        }
+        sub.addItem(NSMenuItem(title: "누르면 그 단어를 잊어요", action: nil, keyEquivalent: ""))
+        sub.addItem(.separator())
+        section("되돌린 단어 (그대로 둠)", words.filter { $0.converted == nil }.map { ($0, $0.typed) })
+        section("직접 고친 단어 (이렇게 바꿈)", words.compactMap { w in w.converted.map { (w, "\(w.typed) → \($0)") } })
+        let it = NSMenuItem(title: "기억한 단어 \(session.learnedCount)개 보기", action: nil, keyEquivalent: "")
+        it.submenu = sub
+        return it
+    }
+
+    @objc func toggleEnabled() {
+        guard let tap else { return }
+        tap.reset("enabled toggle")
+        tap.enabled.toggle()
+        Diag.shared.log("enabled=\(tap.enabled)")
+        updateActive()
+    }
+
+    @objc func toggleApp() {
+        guard let app = frontApp, let id = app.bundleIdentifier else { return }
+        if offReason(app) != nil {
+            userOff.remove(id)
+            if AppRules.defaultOffReason(bundleID: id, url: app.bundleURL) != nil { userOn.insert(id) }
+        } else {
+            userOn.remove(id)
+            userOff.insert(id)
+        }
+        defaults.set(Array(userOff).sorted(), forKey: "excludedApps")
+        defaults.set(Array(userOn).sorted(), forKey: "includedApps")
+        updateActive()
+    }
+
+    @objc func forgetWord(_ sender: NSMenuItem) {
+        guard let word = sender.representedObject as? LearnedWord else { return }
+        tap?.session.forget(word)
+        saveLearned()
+        refresh()
+    }
+
+    @objc func forgetLearned() {
+        tap?.session.forgetLearned()
+        saveLearned()
+        refresh()
+    }
+
+    @objc func toggleTypingSwitch() {
+        guard let session = tap?.session else { return }
+        session.typingSwitch.toggle()
+        defaults.set(session.typingSwitch, forKey: "typingSwitch")
+        Diag.shared.log("typing switch=\(session.typingSwitch)")
+        refresh()
+    }
+
+    @objc func toggleLoginItem() {
+        do {
+            if loginItemEnabled { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() }
+        } catch {
+            Diag.shared.log("login item error: \(error.localizedDescription)")
+        }
+        if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        Diag.shared.log("login item status=\(SMAppService.mainApp.status.rawValue)")
+        refresh()
+    }
+
+    @objc func toggleDiagnostics() {
+        Diag.shared.setEnabled(!Diag.shared.enabled)
+        refresh()
+    }
+
+    @objc func showDiagnostics() {
+        NSWorkspace.shared.activateFileViewerSelecting([Diag.shared.url])
+    }
+
+    @objc func openAccessibility() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+}

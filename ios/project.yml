@@ -1,0 +1,113 @@
+name: Autolang
+options:
+  bundleIdPrefix: com.zereight.autolang
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    # 실기기에 올릴 때만 필요함: DEVELOPMENT_TEAM=XXXXXXXXXX xcodegen 후 빌드
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+packages:
+  Autolang:
+    path: ../mac
+targets:
+  AutolangIOS:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - target: AutolangKeyboard
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Autolang
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zereight.autolang.ios
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+  AutolangKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+      - path: ../models/detector.json
+        buildPhase: resources
+    dependencies:
+      - package: Autolang
+        product: AutolangCore
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Autolang
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            # 네트워크와 앱 간 공유가 필요 없음. 전체 접근 허용을 요구하지 않음
+            RequestsOpenAccess: false
+            IsASCIICapable: true
+            PrimaryLanguage: ko-KR
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.zereight.autolang.ios.keyboard
+        GENERATE_INFOPLIST_FILE: NO
+  # 키보드가 입력칸에 글자를 쓰는 로직(UIKit 없음)을 시뮬레이터에서 시험함
+  AutolangKeyboardTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+      - path: Keyboard/TypingBridge.swift
+    dependencies:
+      - package: Autolang
+        product: AutolangCore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.zereight.autolang.ios.tests
+  # mac/Tests의 코어 테스트를 iOS에서 그대로 돌림 (Autolang-Package 스킴은 AppKit 타깃 때문에 iOS에서 못 돌림)
+  AutolangCoreTestsIOS:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ../mac/Tests/AutolangCoreTests
+    dependencies:
+      - package: Autolang
+        product: AutolangCore
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.zereight.autolang.ios.coretests
+  # 시뮬레이터에서 실제 키보드 확장을 띄워 누르는 시험
+  AutolangUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: AutolangIOS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.zereight.autolang.ios.uitests
+schemes:
+  AutolangUI:
+    build:
+      targets:
+        AutolangIOS: all
+        AutolangKeyboard: all
+    test:
+      targets: [AutolangUITests]
+  Autolang:
+    build:
+      targets:
+        AutolangIOS: all
+        AutolangKeyboard: all
+    test:
+      targets: [AutolangKeyboardTests, AutolangCoreTestsIOS]
