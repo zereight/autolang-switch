@@ -23,6 +23,11 @@
    약어 + 조사(`TCfmf`)도 영어 + 꼬리로 나눔. 약어는 한국어 문장 안에서 쓰는 일이 많아서 바꾼 뒤에도 한글 모드를 유지함 (Session).
 4. 한글 모드로 친 짧은 영어 단어 (`ci`=챠, `the`=솓): 한글로 읽으면 온전한 음절이라 트리가 못 잡음(한글 모드 P(KO) 0.23~0.75).
    그 읽기가 한국어 목록에 한 번도 없고 영어 자막에서 흔한 키만 영어로 되돌림.
+7. 영어 단어 바로 뒤에 띄어쓰기 없이 붙은 한국어 (`ci다돌면`, `PR올리고`): 1번과 같은 분리인데 꼬리가 조사/어미 목록에 없는 말임.
+   조사 목록이 없으니 근거를 둘로 대신함: 꼬리가 한글로 읽으면 온전한 음절이고 트리가 아주 확실하게 한국어로 보며(P(KO) 0.97 이상, 6키 이상),
+   앞부분이 한국어 어절의 시작으로는 드묾. 후자는 `믿습니다`=ale+습니다, `책임을`=cor+임을처럼 한국어 단어가 영어 단어 + 한국어로 잘못 갈리는 것을 막음.
+   앞부분을 한글로 읽어 온전한 음절이면(`ci`=챠) 한국어 어절의 시작으로 20번 이하만 나온 단어(free_stems)만 허용하고,
+   낱자모가 남으면(`pr`=ㅔㄱ) 채팅 자모가 아니고 이어 붙여 읽어도 낱자모가 남을 때 허용함. 1번으로 안 나뉠 때만 씀.
 
 상수는 모두 모델 파일(models/detector.json의 "lexicon")에 같이 저장함. Swift(mac/Sources/AutolangCore/Lexicon.swift)는
 그 값을 읽어 같은 계산을 하고, scripts/export_golden.py의 정답 파일로 맞춰 봄.
@@ -75,6 +80,12 @@ CHAT_VOWELS = "ㅠㅜㅡ"
 # 대문자 약어 규칙 (8번). 약어로 볼 글자 수의 상한. 하한은 2. 한글에서 Shift가 다른 자모를 내는 키
 ACRONYM_MAX_KEYS = 6
 KO_SHIFT_KEYS = "QWERTOP"
+# 영어 단어 + 띄어쓰기 없는 한국어 (`ci다돌면`)의 꼬리 조건: 키 길이와 트리의 P(KO) 하한. 오탐은 한국어 어절 81,103개 중 8개(토큰 가중 0.0007%), 사전에 없는 영어 단어 4/11,554개(복합어)임
+FREE_TAIL_MIN_KEYS = 6
+FREE_TAIL_P_KO_MIN = 0.97
+# 앞부분을 한글로 읽은 것으로 시작하는 한국어 어절이 이 횟수(말뭉치 기준) 이하이면 한국어의 시작이 아닌 것으로 봄 (챠=10회, 믿=5,763회, 책=2,727회)
+FREE_STEM_MAX_STARTS = 20
+FREE_STEM_MAX_KEYS = 12
 # 영어 단어 바로 뒤에서 한글로 볼 낱말. 영어 단어나 약어와 겹치지 않는 것만 고름: 도=eh, 로=fh, 또=Eh(Shift+E=ㄸ).
 # 에=dp(DP), 는=sms(SMS), 든=ems(EMS), 님=sla(SLA)처럼 개발에서 쓰는 약어와 겹치는 조사는 뺌
 CONTEXT_WORDS = ("도", "로", "또")
@@ -115,6 +126,11 @@ class Split:
         return self.stem + en_to_ko(self.tail)
 
 
+def _is_syllables(s: str) -> bool:
+    """온전한 한글 음절로만 된 글자 (낱자모가 없음)"""
+    return bool(s) and all("\uac00" <= c <= "\ud7a3" for c in s)
+
+
 def _is_repeat(s: str) -> bool:
     """같은 글자가 둘 이상 반복 (ㅋㅋ, ㅠㅠㅠ)"""
     return len(s) >= 2 and len(set(s)) == 1
@@ -131,6 +147,7 @@ class Lexicon:
         context_words: frozenset[str] = frozenset(),
         shape_p_en_min: float | None = SHAPE_P_EN_MIN,
         acronym_max_keys: int | None = ACRONYM_MAX_KEYS,
+        free_stems: frozenset[str] = frozenset(),
     ):
         self.english = english  # 소문자 영어 단어
         self.chat = chat  # 낱자모로만 된 한국어 어절 (ㅋㅋ, ㅠㅠ, ㄱㅅ ...)
@@ -141,6 +158,7 @@ class Lexicon:
         self.context_words = context_words  # 영어 단어 바로 뒤에서 한글로 볼 낱말 (도, 로, 또)
         self.shape_p_en_min = shape_p_en_min  # None이면 영어 모양 규칙(english_shape)을 쓰지 않음 (예전 모델 파일)
         self.acronym_max_keys = acronym_max_keys  # None이면 대문자 약어 규칙(english_acronym)을 쓰지 않음 (예전 모델 파일)
+        self.free_stems = free_stems  # 한글로 읽으면 온전한 음절이지만 한국어 어절의 시작으로는 드문 영어 단어의 키 (ci=챠, 소문자)
 
     @staticmethod
     def short_korean_keys(ko_counts: dict[str, int], en_counts: dict[str, int]) -> frozenset[str]:
@@ -173,6 +191,28 @@ class Lexicon:
                 keys.add(k)
         return frozenset(keys)
 
+    @staticmethod
+    def free_stem_keys(english: frozenset[str], ko_counts: dict[str, int], ko_words: list[str]) -> frozenset[str]:
+        """한글로 읽으면 온전한 음절인데 그 읽기로 시작하는 한국어 어절이 드문 영어 단어의 키 (소문자).
+
+        `ci`=챠로 시작하는 어절은 말뭉치에서 10번뿐이지만 `ale`=믿은 5,763번이라 ci+다돌면은 나누고 믿습니다는 안 나눔."""
+        vocab = set(ko_words)
+        starts: dict[str, int] = {}
+        for w, c in ko_counts.items():
+            if w in vocab and _is_syllables(w):
+                for k in range(1, len(w) + 1):
+                    starts[w[:k]] = starts.get(w[:k], 0) + c
+        keys = set()
+        for k in english:
+            if not (k.isascii() and k.isalpha()) or len(k) > FREE_STEM_MAX_KEYS:
+                continue
+            if len(k) < MIN_STEM and k not in SHORT_STEMS:
+                continue
+            hangul = en_to_ko(k)
+            if _is_syllables(hangul) and starts.get(hangul, 0) <= FREE_STEM_MAX_STARTS:
+                keys.add(k)
+        return frozenset(keys)
+
     @classmethod
     def build(
         cls,
@@ -187,7 +227,8 @@ class Lexicon:
         chat = frozenset(w for w in ko_words if w and all(is_loose_jamo(c) for c in w))
         short_ko = cls.short_korean_keys(ko_counts, en_counts) if ko_counts and en_counts else frozenset()
         short_en = cls.short_english_keys(en_counts, ko_words) if en_counts else frozenset()
-        return cls(english, chat, tails, short_ko, short_en, frozenset(CONTEXT_WORDS))
+        free_stems = cls.free_stem_keys(english, ko_counts, ko_words) if ko_counts else frozenset()
+        return cls(english, chat, tails, short_ko, short_en, frozenset(CONTEXT_WORDS), free_stems=free_stems)
 
     def to_dict(self) -> dict:
         return {
@@ -197,6 +238,9 @@ class Lexicon:
             "short_ko": sorted(self.short_ko),
             "short_en": sorted(self.short_en),
             "context_words": sorted(self.context_words),
+            "free_stems": sorted(self.free_stems),
+            "free_tail_min_keys": FREE_TAIL_MIN_KEYS,
+            "free_tail_p_ko_min": FREE_TAIL_P_KO_MIN,
             "short_stems": list(SHORT_STEMS),
             "min_stem": MIN_STEM,
             "stem_p_ko_max": STEM_P_KO_MAX,
@@ -214,7 +258,7 @@ class Lexicon:
         # tails는 한글 꼬리 목록인데 저장하지 않고 키만 저장하므로, 키 집합을 그대로 씀
         lex = cls(frozenset(d["english"]), frozenset(d["chat"]), (), frozenset(d.get("short_ko", ())),
                   frozenset(d.get("short_en", ())), frozenset(d.get("context_words", ())), d.get("shape_p_en_min"),
-                  d.get("acronym_max_keys"))
+                  d.get("acronym_max_keys"), frozenset(d.get("free_stems", ())))
         lex.tail_keys = frozenset(d["tail_keys"])
         return lex
 
@@ -254,6 +298,33 @@ class Lexicon:
         for i in range(2, n):
             if self.is_tail(keys[i:]) and self.is_stem(keys[:i], mode, det):
                 best = Split(keys[:i], keys[i:])
+        return best if best is not None else self.free_split(keys, mode, det)
+
+    def is_free_stem(self, stem: str, keys: str) -> bool:
+        """꼬리가 조사가 아닌 분리(7번)에서 앞부분으로 볼 수 있는 영어 단어인가. keys는 앞부분과 꼬리를 이어 붙인 토큰 전체."""
+        if not (stem.isascii() and stem.isalpha()):
+            return False
+        hangul = en_to_ko(stem)
+        low = stem.lower()
+        if _is_syllables(hangul):
+            # Shift로 읽기가 달라지는 키(The)는 목록을 고른 소문자 읽기와 다르므로 제외함
+            return low in self.free_stems and hangul == en_to_ko(low)
+        # 낱자모가 남는 앞부분(pr=ㅔㄱ)은 채팅 자모나 반복이 아니고, 이어 붙여 읽어도 낱자모가 남을 때만
+        return hangul not in self.chat and not _is_repeat(hangul) and not _is_syllables(en_to_ko(keys))
+
+    def free_split(self, keys: str, mode: str, det: Detector | None) -> Split | None:
+        """영어 앞부분 + 띄어쓰기 없이 붙은 한국어 (`ci다돌면`, `PR올리고`). 조사 목록에 없는 꼬리라서 트리로 꼬리를 확인함.
+
+        꼬리는 FREE_TAIL_MIN_KEYS키 이상이고, 한글로 읽으면 온전한 음절이며, 트리의 P(KO)가 FREE_TAIL_P_KO_MIN 이상이어야 함.
+        앞부분은 is_stem과 is_free_stem을 모두 통과해야 함. 가장 긴 앞부분을 고름."""
+        if det is None or not self.free_stems:  # 예전 모델 파일(free_stems 없음)에서는 쓰지 않음
+            return None
+        best: Split | None = None
+        for i in range(2, len(keys) - FREE_TAIL_MIN_KEYS + 1):
+            stem, tail = keys[:i], keys[i:]
+            if (_is_syllables(en_to_ko(tail)) and self.is_free_stem(stem, keys)
+                    and det.predict(tail, mode).p_ko >= FREE_TAIL_P_KO_MIN and self.is_stem(stem, mode, det)):
+                best = Split(stem, tail)
         return best
 
     def english_only(self, keys: str, mode: str) -> bool:

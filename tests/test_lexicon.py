@@ -1,10 +1,92 @@
 import unittest
+from types import SimpleNamespace
 
-from autolang.engine import en_to_ko
+from autolang.engine import en_to_ko, ko_to_en
 from autolang.lexicon import Lexicon, Split
 
 ENGLISH = ["low", "react", "api", "git", "pi", "in", "work", "ui", "tr", "hmm", "go", "bb", "zz", "sha", "tlv", "push"]
 KOREAN = ["ㅋㅋ", "ㅠㅠ", "ㄱㅅ", "안녕", "ㅅㄱ"]
+
+
+class FakeDetector:
+    """트리 대신 쓰는 고정 판정: 한국어 꼬리로 정한 키만 P(KO) 0.99, 나머지는 영어 앞부분처럼 낮음"""
+
+    def __init__(self, korean_keys, default=0.0):
+        self.korean_keys = set(korean_keys)
+        self.default = default
+
+    def predict(self, keys, mode):
+        p = 0.99 if keys in self.korean_keys else (0.2 if mode == "ko" else self.default)
+        return SimpleNamespace(p_ko=p)
+
+
+class FreeTailTest(unittest.TestCase):
+    """영어 단어 + 띄어쓰기 없이 붙은 한국어 (ci다돌면): 조사 목록에 없는 꼬리"""
+
+    def setUp(self):
+        words = ["다돌면", "올리고", "믿습니다", "책임을", "재밌어요"]
+        english = ENGLISH + ["ci", "ale", "cor", "zzz"]
+        # ale=믿, cor=책으로 시작하는 한국어는 많고, ci=챠로 시작하는 한국어는 없음
+        counts = {"믿습니다": 5000, "책임을": 3000, "다돌면": 3, "올리고": 400}
+        self.lex = Lexicon.build(english, KOREAN + words, ko_counts=counts)
+        self.det = FakeDetector({ko_to_en(w) for w in words})
+
+    def split(self, keys, mode):
+        return self.lex.split(keys, mode, self.det)
+
+    def test_syllable_stem_that_rarely_starts_korean_words(self):
+        # ci=챠: 한글 모드에서는 화면에 챠다돌면으로 보임
+        for mode in ("en", "ko"):
+            sp = self.split("ci" + ko_to_en("다돌면"), mode)
+            self.assertEqual(sp, Split("ci", "ekehfaus"), mode)
+            self.assertEqual(sp.text(), "ci다돌면")
+        self.assertEqual(self.split("CI" + ko_to_en("다돌면"), "ko").text(), "CI다돌면")
+
+    def test_stem_with_stray_jamo(self):
+        # pr=ㅔㄱ: 낱자모가 남아서 온전한 한국어 시작과 겹치지 않음
+        for mode in ("en", "ko"):
+            self.assertEqual(self.split("pr" + ko_to_en("올리고"), mode).text(), "pr올리고")
+        self.assertEqual(self.split("PR" + ko_to_en("올리고"), "ko").text(), "PR올리고")
+        self.assertEqual(self.split("api" + ko_to_en("올리고"), "en").text(), "api올리고")
+
+    def test_stem_that_commonly_starts_korean_words_is_not_split(self):
+        # 믿습니다=ale+습니다, 책임을=cor+임을
+        for word in ("믿습니다", "책임을"):
+            for mode in ("en", "ko"):
+                self.assertIsNone(self.split(ko_to_en(word), mode), (word, mode))
+        self.assertNotIn("ale", self.lex.free_stems)
+        self.assertNotIn("cor", self.lex.free_stems)
+        self.assertIn("ci", self.lex.free_stems)
+
+    def test_chat_jamo_stem_is_not_split(self):
+        # zzz=ㅋㅋㅋ + 재밌어요
+        self.assertIsNone(self.split("zzz" + ko_to_en("재밌어요"), "ko"))
+
+    def test_short_tail_is_not_split(self):
+        # 꼬리 5키(다돌)는 짧아서 우연히 한국어처럼 읽힐 수 있음
+        self.assertIsNone(self.lex.split("ci" + ko_to_en("다돌"), "ko", FakeDetector({"ekehf"})))
+        self.assertIsNotNone(self.lex.split("ci" + ko_to_en("다돌면"), "ko", self.det))
+
+    def test_tail_must_be_confident_korean(self):
+        # 트리가 꼬리를 한국어로 확신하지 않으면 나누지 않음 (P(KO) 0.97 미만)
+        weak = FakeDetector((), default=0.9)
+        self.assertIsNone(self.lex.split("ci" + ko_to_en("다돌면"), "en", weak))
+
+    def test_josa_split_is_unchanged_and_wins(self):
+        self.assertEqual(self.split("lowrk", "en"), Split("low", "rk"))
+        self.assertEqual(self.split("pushgownj", "ko").text(), "push해줘")
+
+    def test_needs_detector_and_free_stems(self):
+        keys = "ci" + ko_to_en("다돌면")
+        self.assertIsNone(self.lex.split(keys, "en"))  # 트리 없이는 꼬리를 확인할 수 없음
+        # 예전 모델 파일(free_stems 없음)에서는 쓰지 않음
+        old = Lexicon.from_dict({k: v for k, v in self.lex.to_dict().items() if not k.startswith("free_")})
+        self.assertIsNone(old.split(keys, "en", self.det))
+        self.assertIsNotNone(Lexicon.from_dict(self.lex.to_dict()).split(keys, "en", self.det))
+
+    def test_whole_english_word_is_not_split(self):
+        self.assertIsNone(self.split("zzz", "ko"))
+        self.assertIsNone(self.split("work", "ko"))
 
 
 class SplitTest(unittest.TestCase):

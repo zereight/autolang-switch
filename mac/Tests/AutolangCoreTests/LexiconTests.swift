@@ -85,6 +85,81 @@ final class LexiconTests: XCTestCase {
     }
 }
 
+/// 영어 단어 + 띄어쓰기 없이 붙은 한국어 (ci다돌면): 조사 목록에 없는 꼬리. autolang/lexicon.py의 free_split과 같은 계산
+final class FreeTailTests: XCTestCase {
+    // 키: 다돌면=ekehfaus, 올리고=dhfflrh, 믿습니다=ale+tmqslek, 책임을=cor+dladmf, 재밌어요=woalTdjdy, 다돌=ekehf
+    static let lexicon = Lexicon(
+        english: ["ci", "pr", "api", "ale", "cor", "zzz", "work"],
+        chat: ["ㅋㅋ", "ㅋㅋㅋ"],
+        tailKeys: ["rk"],
+        shortStems: ["ci", "pr"],
+        freeStems: ["ci"]  // ale=믿, cor=책은 한국어 어절의 시작으로 흔해서 없음
+    )
+    static let koreanKeys: Set<String> = ["ekehfaus", "dhfflrh", "tmqslek", "dladmf", "woalTdjdy", "ekehf"]
+
+    /// 트리 대신 쓰는 고정 판정: 한국어로 정한 꼬리는 P(KO) 0.99, 나머지는 영어 앞부분처럼 낮음
+    static func predict(_ keys: String, _ mode: InputMode) -> Prediction {
+        let pKo = koreanKeys.contains(keys) ? 0.99 : (mode == .ko ? 0.2 : 0.0)
+        return Prediction(keys: keys, mode: mode, hangul: Dubeolsik.toHangul(keys), pKo: pKo, intended: pKo >= 0.8 ? .ko : mode)
+    }
+
+    func split(_ keys: String, _ mode: InputMode) -> Lexicon.Split? {
+        Self.lexicon.split(keys, mode: mode, predict: Self.predict)
+    }
+
+    func testSyllableStemThatRarelyStartsKoreanWords() {
+        for mode in [InputMode.en, .ko] {
+            XCTAssertEqual(split("ciekehfaus", mode), Lexicon.Split(stem: "ci", tail: "ekehfaus"))
+            XCTAssertEqual(split("ciekehfaus", mode)?.text, "ci다돌면")
+        }
+        XCTAssertEqual(split("CIekehfaus", .ko)?.text, "CI다돌면")
+    }
+
+    func testStemWithStrayJamo() {
+        for mode in [InputMode.en, .ko] {
+            XCTAssertEqual(split("prdhfflrh", mode)?.text, "pr올리고")
+        }
+        XCTAssertEqual(split("PRdhfflrh", .ko)?.text, "PR올리고")
+        XCTAssertEqual(split("apidhfflrh", .en)?.text, "api올리고")
+    }
+
+    func testStemThatCommonlyStartsKoreanWordsIsNotSplit() {
+        for keys in ["aletmqslek", "cordladmf"] {  // 믿습니다, 책임을
+            XCTAssertNil(split(keys, .en), keys)
+            XCTAssertNil(split(keys, .ko), keys)
+        }
+    }
+
+    func testChatJamoStemShortTailAndWholeEnglishWordAreNotSplit() {
+        XCTAssertNil(split("zzzwoalTdjdy", .ko))  // ㅋㅋㅋ + 재밌어요
+        XCTAssertNil(split("ciekehf", .ko))  // 꼬리 5키는 짧음
+        XCTAssertNil(split("work", .ko))
+    }
+
+    func testTailThatTheTreeDoesNotTrustIsNotSplit() {
+        XCTAssertNil(split("ciabcdefg", .ko))
+    }
+
+    func testOldModelWithoutFreeStemsDoesNothing() {
+        let old = Lexicon(english: ["ci", "pr"], chat: [], tailKeys: ["rk"], shortStems: ["ci", "pr"])
+        XCTAssertNil(old.split("ciekehfaus", mode: .en, predict: Self.predict))
+        XCTAssertNil(old.split("prdhfflrh", mode: .ko, predict: Self.predict))
+    }
+
+    func testSessionFixesGluedKoreanAndFollowsIntoKoreanMode() {
+        for start in [InputMode.ko, .en] {
+            let s = Session(mode: start, lexicon: Self.lexicon, decide: Self.predict)
+            var f = FakeField()
+            f.type(s, "ciekehfaus ")
+            XCTAssertEqual(f.text, "ci다돌면 ", "\(start)")
+            XCTAssertEqual(s.mode, .ko)
+            // 진단 기록용으로 키 개수만 남김 (ci = 2키, 다돌면 = 8키)
+            XCTAssertEqual(s.lastLexicon?.stem, 2)
+            XCTAssertEqual(s.lastLexicon?.tail, 8)
+        }
+    }
+}
+
 final class LexiconSessionTests: XCTestCase {
     func session(_ mode: InputMode) -> Session {
         Session(mode: mode, lexicon: LexiconTests.lexicon, decide: LexiconTests.predict)
