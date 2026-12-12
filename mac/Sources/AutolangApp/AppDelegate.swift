@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         session.keptAsTyped = Set(defaults.stringArray(forKey: "keptAsTyped") ?? [])
         let saved = defaults.dictionary(forKey: "convertWords") as? [String: String] ?? [:]
         session.convertWords = saved.compactMapValues(InputMode.init(rawValue:))
+        session.revertCounts = defaults.dictionary(forKey: "revertCounts") as? [String: Int] ?? [:]
         // 치는 중 바꾸기: 처음에는 켬. 모델에 앞부분 트리가 없으면 켜도 동작하지 않음
         session.typingSwitch = defaults.object(forKey: "typingSwitch") as? Bool ?? true
         let tap = KeyTap(session: session)
@@ -111,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func handle(_ feedback: KeyTap.Feedback, mode: InputMode) {
         switch feedback {
         case .converted(let keys): stats.recordConversion(wordKeys: keys, today: today)
-        case .reverted(let keys): stats.recordRevert(wordKeys: keys, today: today)
+        case .reverted(let keys, _): stats.recordRevert(wordKeys: keys, today: today)
         case .fixed: stats.recordFix(today: today)
         case .switchedEarly, .toggled: break
         }
@@ -213,6 +214,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let session = tap?.session else { return }
         defaults.set(Array(session.keptAsTyped).sorted(), forKey: "keptAsTyped")
         defaults.set(session.convertWords.mapValues(\.rawValue), forKey: "convertWords")
+        if session.revertCounts.isEmpty {
+            defaults.removeObject(forKey: "revertCounts")
+        } else {
+            defaults.set(session.revertCounts, forKey: "revertCounts")
+        }
     }
 
     func fail(_ message: String) {
@@ -280,7 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsItem.keyEquivalent = ","
         menu.addItem(settingsItem)
         menu.addItem(item("시작 안내 보기…", #selector(showOnboarding)))
-        menu.addItem(NSMenuItem(title: "바뀐 직후 한/영 키를 누르면 되돌려요", action: nil, keyEquivalent: ""))
+        menu.addItem(item("새 버전 받기… (지금 \(Self.version))", #selector(openReleases)))
+        menu.addItem(NSMenuItem(title: "바뀐 직후 한/영 키를 누르면 되돌려요 (3번이면 기억)", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "외부로 아무것도 보내지 않아요", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
@@ -315,6 +322,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let it = NSMenuItem(title: "기억한 단어 \(session.learnedCount)개 보기", action: nil, keyEquivalent: "")
         it.submenu = sub
         return it
+    }
+
+    static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?" }
+    /// 새 버전을 받는 곳. 앱은 네트워크를 쓰지 않으므로 직접 확인하지 않고 기본 브라우저로 이 주소를 열기만 함
+    static let releasesURL = URL(string: "https://github.com/zereight/autolang-switch/releases/latest")!
+
+    @objc func openReleases() {
+        NSWorkspace.shared.open(Self.releasesURL)
     }
 
     @objc func toggleEnabled() {

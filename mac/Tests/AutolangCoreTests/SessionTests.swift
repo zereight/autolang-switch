@@ -110,6 +110,84 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(s.mode, .en)
     }
 
+    func testThirdRevertOfTheSameWordRemembersIt() {
+        let s = session(.en)
+        var f = FakeField()
+        for n in 1...3 {
+            f = FakeField()
+            f.type(s, "dkssud ")
+            XCTAssertEqual(f.text, "안녕 ")
+            if let e = s.toggle() { f.apply(e) }
+            XCTAssertEqual(f.text, "dkssud ")
+            XCTAssertEqual(s.learnedByRevert, n == 3)
+            XCTAssertEqual(s.learnedCount, n == 3 ? 1 : 0)
+        }
+        XCTAssertEqual(s.revertCounts, [:])
+        XCTAssertEqual(s.learnedWords.map(\.typed), ["dkssud"])
+        // 기억한 뒤에는 바꾸지 않음
+        f = FakeField()
+        f.type(s, "dkssud ")
+        XCTAssertEqual(f.text, "dkssud ")
+        XCTAssertFalse(s.learnedByRevert)
+        // 잊으면 다시 바꾸고, 횟수도 처음부터 셈
+        s.forget(s.learnedWords[0])
+        f = FakeField()
+        f.type(s, "dkssud ")
+        XCTAssertEqual(f.text, "안녕 ")
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(s.revertCounts, [Session.keepKey("dkssud", .en): 1])
+    }
+
+    func testRedoTakesTheRevertCountBack() {
+        let s = session(.en)
+        var f = FakeField()
+        s.revertCounts = [Session.keepKey("dkssud", .en): 2]
+        f.type(s, "dkssud ")
+        if let e = s.toggle() { f.apply(e) }  // 세 번째 되돌리기: 기억함
+        XCTAssertEqual(s.learnedCount, 1)
+        XCTAssertTrue(s.learnedByRevert)
+        if let e = s.toggle() { f.apply(e) }  // 바로 취소: 기억도 횟수도 되돌림
+        XCTAssertEqual(f.text, "안녕 ")
+        XCTAssertEqual(s.learnedCount, 0)
+        XCTAssertFalse(s.learnedByRevert)
+        XCTAssertEqual(s.revertCounts, [Session.keepKey("dkssud", .en): 2])
+        // 처음 되돌린 것을 취소하면 횟수가 남지 않음
+        let t = session(.en)
+        var g = FakeField()
+        g.type(t, "dkssud ")
+        if let e = t.toggle() { g.apply(e) }
+        XCTAssertEqual(t.revertCounts.count, 1)
+        if let e = t.toggle() { g.apply(e) }
+        XCTAssertEqual(t.revertCounts, [:])
+    }
+
+    func testRevertingAManualFixIsNotCounted() {
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "hello ")
+        if let e = s.fixLast() { f.apply(e) }  // 직접 한글로 고침
+        if let e = s.toggle() { f.apply(e) }   // 그것을 한/영 키로 되돌림
+        XCTAssertEqual(f.text, "hello ")
+        XCTAssertEqual(s.revertCounts, [:])
+    }
+
+    func testRevertCountsAreBounded() {
+        let s = session(.en)
+        var f = FakeField()
+        s.revertCounts = Dictionary(uniqueKeysWithValues: (0..<300).map { ("en:w\($0)", $0 < 10 ? 2 : 1) })
+        f.type(s, "dkssud ")
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(s.revertCounts.count, 11)  // 두 번 되돌린 10개와 방금 것
+        XCTAssertEqual(s.revertCounts[Session.keepKey("dkssud", .en)], 1)
+    }
+
+    func testForgetLearnedClearsRevertCounts() {
+        let s = session(.en)
+        s.revertCounts = ["en:dkssud": 2]
+        s.forgetLearned()
+        XCTAssertEqual(s.revertCounts, [:])
+    }
+
     func testToggleAfterUndoAndMoreTypingOnlySwitchesMode() {
         let s = session(.en)
         var f = FakeField()

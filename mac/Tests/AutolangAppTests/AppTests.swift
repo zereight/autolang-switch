@@ -67,6 +67,11 @@ final class IndicatorTests: XCTestCase {
     func testText() {
         XCTAssertEqual(Indicator.text(.converted(keys: 6), .ko), "가")
         XCTAssertEqual(Indicator.text(.toggled, .en), "A")
-        XCTAssertEqual(Indicator.text(.reverted(keys: 6), .en), "↩ A")
+        XCTAssertEqual(Indicator.text(.reverted(keys: 6, learned: false), .en), "↩ A")
+        XCTAssertEqual(Indicator.text(.reverted(keys: 6, learned: true), .en), "↩ A 기억함")
+    }
+
+    func testReleasesLinkPointsAtThisRepo() {
+        XCTAssertEqual(AppDelegate.releasesURL.absoluteString, "https://github.com/zereight/autolang-switch/releases/latest")
     }
 }
