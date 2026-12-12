@@ -7,6 +7,7 @@ description: Verify, PR, merge, version-bump and publish a GitHub release for th
 
 `.github/workflows/test.yml`이 PR과 main push에서 단위 시험만 돌림: macOS에서 `swift test`, Ubuntu에서 `python3 -I -m unittest discover -s tests -t .`.
 `mac/`, `autolang/`, `tests/`가 바뀔 때만 돌아서 문서나 스킬만 바꾼 PR에는 체크가 붙지 않음. 모델과 데이터가 저장소에 없어서 그것이 필요한 시험(Swift 3개, Python 8개)은 건너뜀.
+`.github/workflows/app.yml`은 `mac/`가 바뀐 PR·main push와 릴리스 게시 때 최신 릴리스 dmg에서 모델을 꺼내(릴리스 본문의 sha256 앞 12자리와 대조) universal 앱을 빌드하고, 릴리스 게시 때는 올린 dmg 2개(체크섬, 아키텍처, 서명, 버전, 네트워크 심볼)도 검사함. 빌드한 앱은 실행 기록에 `Autolang-app` zip으로 남음.
 그 밖의 검증(아래 표)과 릴리스는 이 스킬의 절차로 로컬에서 함. 머지와 배포는 사용자가 그 동사를 말했을 때만 함.
 
 ## 1. 검증 (머지 전)
@@ -46,6 +47,7 @@ CI가 못 하는 것을 로컬에서 확인함. CI가 붙는 변경이면 `gh pr
 `models/`는 gitignore 대상이고 로컬 학습 산출물임. 재학습하면 같은 모델이 나오지 않으므로(README 참고) 직전 릴리스의 모델을 꺼내 씀. 판정 모델을 바꾸는 변경이면 쓰지 말고 `scripts/train.py`로 학습해서 벤치마크로 확인함.
 
 1. 받은 파일은 새 빈 디렉터리에 둠: `gh release download v<직전 버전> -p '*arm64.dmg' -D <새 임시 디렉터리>`
+   - 2026-12-12에 저장소를 커밋 1개로 새로 시작해서 v0.1.6 이전 릴리스는 비공개 보관 저장소에만 있음: `-R zereight/autolang-switch-history`
 2. `hdiutil attach <dmg> -mountpoint <임시>/mnt -nobrowse -readonly`
 3. `mkdir -p models && cp <임시>/mnt/Autolang.app/Contents/Resources/detector.json models/`, 그다음 `hdiutil detach`
 4. `shasum -a 256 models/detector.json`의 앞 12자리를 직전 릴리스 본문의 "모델 detector.json sha256 앞 12자리"와 대조함. 다르면 쓰지 않음
