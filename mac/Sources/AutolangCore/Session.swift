@@ -333,8 +333,9 @@ public final class Session {
             lastCompound = nil
             lastLexicon = nil
             guard !keys.isEmpty else {
+                let reaction = shortKoreanBeforePeriod(text)
                 endCompound()
-                return .pass
+                return reaction ?? .pass
             }
             let early = switchedEarly, toggled = userToggled, earlyOnce = switchedEarlyOnce, fixed = fixedWhileTyping
             switchedEarly = false
@@ -434,6 +435,24 @@ public final class Session {
     }
 
     static func isDigit(_ ch: Character) -> Bool { ch.isASCII && ch.isWholeNumber }
+
+    /// 마침표 바로 뒤에 낱말 끝(스페이스, 엔터, 쉼표)이 올 때 부름. 영문 모드로 친 짧은 한국어(`zz.` `dh.`)는 마침표에서는
+    /// 이름의 조각(`dl.exe`, `sk.com`)일 수 있어 그대로 두었다가, 여기서 문장 끝으로 확인되면 한글로 바꿈.
+    /// 조각이 하나뿐이고(`youtube-dl.`은 제외) 친 그대로 보일 때만 함
+    private func shortKoreanBeforePeriod(_ text: String) -> Reaction? {
+        guard afterJoiner, segments.count == 1, seps == ["."], compoundMode == .en, mode == .en,
+              !Self.joiners.contains(text), let lexicon, let seg = segments.first, segmentsShown == seg + ".",
+              lexicon.shortKorean(seg, mode: .en) else { return nil }
+        let key = Self.keepKey(seg, .en)
+        guard !keptAsTyped.contains(key), convertWords[key] != .en else { return nil }
+        let target = Dubeolsik.toHangul(seg) + "."
+        lastLexicon = (0, seg.count)
+        mode = .ko
+        afterEnglish = false
+        undo = Undo(key: key, mode: .en, delete: target.count + text.count, insert: segmentsShown + text,
+                    back: target + text, backMode: .ko)
+        return .replace(Edit(delete: segmentsShown.count, insert: target), repost: true)
+    }
 
     /// 글자 하나를 keys에 더한 직후에 부름. 앞부분이 반대 언어로 확실하면 단어 전체를 그 언어로 다시 쓰고 모드를 바꿈.
     /// 바꾸지 않으면 nil (shown은 그대로 두므로 부른 쪽이 평소처럼 처리함)

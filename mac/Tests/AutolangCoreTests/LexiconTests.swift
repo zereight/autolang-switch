@@ -601,6 +601,41 @@ final class LexiconSessionTests: XCTestCase {
         XCTAssertEqual(f2.text, "dl.exe ")
     }
 
+    func testShortKoreanBeforeSentenceFinalPeriod() {
+        // 마침표 뒤에 스페이스가 오면 문장 끝: zz. -> ㅋㅋ. / dh. -> 오.
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "low zz. ")
+        XCTAssertEqual(f.text, "low ㅋㅋ. ")
+        XCTAssertEqual(s.mode, .ko)
+        f.type(s, "dh ")
+        XCTAssertEqual(f.text, "low ㅋㅋ. 오 ")
+        let t = session(.en)
+        var g = FakeField()
+        g.type(t, "dh.\n")
+        XCTAssertEqual(g.text, "오.\n")
+        // 마침표 뒤에 글자가 이어지거나(dl.exe), 조각이 둘 이상이거나(a-dl.), 마침표가 겹치거나(dl..), 목록에 없으면(go.) 그대로
+        for typed in ["dl.exe ", "low-dl. ", "dl.. ", "go. ", "dd. "] {
+            let u = session(.en)
+            var h = FakeField()
+            h.type(u, typed)
+            XCTAssertEqual(h.text, typed)
+            XCTAssertEqual(u.mode, .en, typed)
+        }
+    }
+
+    func testUndoOfShortKoreanBeforePeriodIsRemembered() {
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "zz. ")
+        XCTAssertEqual(f.text, "ㅋㅋ. ")
+        if let e = s.fixLast() { f.apply(e) }
+        XCTAssertEqual(f.text, "zz. ")
+        XCTAssertEqual(s.mode, .en)
+        f.type(s, "zz. zz ")
+        XCTAssertEqual(f.text, "zz. zz. zz ")
+    }
+
     func testWordsNotInTheShortListAreKept() {
         let s = session(.en)
         var f = FakeField()
