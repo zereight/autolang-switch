@@ -61,8 +61,11 @@ SIGN_IDENTITY="Apple Development: ..." ./scripts/build_app.sh   # mac/build/Auto
   되돌린 직후 한/영 키를 한 번 더 누르면 되돌리기를 취소함
 - 마지막 단어 고치기 (기본 `⌥⇧Space`): 방금 바뀐 단어는 되돌리고, 바뀌지 않고 끝난 단어(`ㅑㅐㄴ`)는 반대 언어(`ios`)로 바꿈.
   어느 쪽이든 기억해서 다음부터 그대로 함. 메뉴의 "기억한 단어 N개 보기"에서 되돌린 단어와 직접 고친 단어를 확인하고 단어를 눌러 하나씩 잊으며, "기억한 단어 N개 잊기"로 모두 지움
-- 켜기/끄기 (기본 `⌃⌥⇧Space`). 단축키는 `defaults write com.zereight.autolang shortcut.fixLast "opt+shift+space"`,
-  `shortcut.onOff`로 바꿈 (보조 키가 하나 이상 있어야 함)
+- 켜기/끄기 (기본 `⌃⌥⇧Space`)
+- 설정 창 (메뉴의 "설정…", 앱이 떠 있을 때 앱을 다시 열어도 뜸): 두 단축키는 단추를 누르고 새 키 조합을 눌러 바꿈
+  (⌘ ⌃ ⌥ 중 하나가 있어야 하고 두 단축키가 같을 수 없음, Esc로 취소, "기본값"으로 되돌림). 기본과 다르게 켜거나 끈 앱 목록에
+  앱을 추가하거나 기본 설정으로 되돌리고, 기억한 단어를 골라서 또는 모두 잊음. 단축키는 예전처럼
+  `defaults write com.zereight.autolang shortcut.fixLast "opt+shift+space"`, `shortcut.onOff`로도 바꿀 수 있음
 - 꺼지거나 쉬는 동안에는 macOS 한국어 입력기를 그대로 씀. 한글 모드에서 꺼지면 한국어 입력기로 넘겨주고, 다시 켜지면
   넘겨받아 한글 모드로 시작함
 - 기본으로 꺼 두는 앱: App Store 분류가 그림, 사진, 영상, 음악, 게임인 앱 (Zoom 제외)과 원격 접속, 가상 머신 앱.
