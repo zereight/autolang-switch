@@ -111,6 +111,8 @@ for arch in "${archs[@]}"; do
     mkdir "$mnt/.fseventsd"
     touch "$mnt/.fseventsd/no_log"
     sync
+    # fseventsd가 no_log와 상관없이 볼륨 UUID 파일을 늦게 쓸 때가 있음 (변경 기록이 아니라 임의 UUID 하나). 분리 직전에 지움
+    rm -f "$mnt/.fseventsd/fseventsd-uuid"
     hdiutil detach -quiet "$mnt" || hdiutil detach -quiet -force "$mnt"
     hdiutil convert -quiet "$tmp" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg"
     rm -rf "$tmp" "$root"
@@ -124,14 +126,15 @@ for arch in "${archs[@]}"; do
     hdiutil attach -quiet "$dmg" -mountpoint "$mnt" -nobrowse -noautoopen -readonly
     listing=$(ls -A "$mnt" | LC_ALL=C sort | tr '\n' ' ')
     [ "$listing" = ".VolumeIcon.icns .fseventsd Applications Autolang.app " ] || { echo "$dmg 내용이 예상과 다름: $listing" >&2; exit 1; }
-    [ "$(ls -A "$mnt/.fseventsd" | tr '\n' ' ')" = "no_log " ] || { echo "$dmg의 .fseventsd에 기록이 남아 있음" >&2; exit 1; }
-    [ "$(lipo -archs "$mnt/Autolang.app/Contents/MacOS/Autolang")" = "$arch" ] || { echo "$dmg의 실행 파일이 $arch가 아님" >&2; exit 1; }
+    fsev=$(ls -A "$mnt/.fseventsd" | LC_ALL=C sort | tr '\n' ' ')
+    [ "$fsev" = "no_log " ] || [ "$fsev" = "fseventsd-uuid no_log " ] || { echo "${dmg}의 .fseventsd에 기록이 남아 있음: $fsev" >&2; exit 1; }
+    [ "$(lipo -archs "$mnt/Autolang.app/Contents/MacOS/Autolang")" = "$arch" ] || { echo "${dmg}의 실행 파일이 ${arch}가 아님" >&2; exit 1; }
     codesign --verify --deep --strict "$mnt/Autolang.app"
     if [ "$notarize" = 1 ]; then
-        spctl -a -vv -t exec "$mnt/Autolang.app" 2>&1 | grep -q "source=Notarized Developer ID" || { echo "$dmg 안의 앱이 공증된 것으로 보이지 않음" >&2; exit 1; }
+        spctl -a -vv -t exec "$mnt/Autolang.app" 2>&1 | grep -q "source=Notarized Developer ID" || { echo "${dmg} 안의 앱이 공증된 것으로 보이지 않음" >&2; exit 1; }
     fi
     junk=$(find "$mnt" -name '._*' -o -name '.DS_Store' -o -name '__MACOSX' | head -3)
-    [ -z "$junk" ] || { echo "$dmg에 찌꺼기 파일이 들어 있음: $junk" >&2; exit 1; }
+    [ -z "$junk" ] || { echo "${dmg}에 찌꺼기 파일이 들어 있음: $junk" >&2; exit 1; }
     hdiutil detach -quiet "$mnt"
     rmdir "$mnt"
 done
