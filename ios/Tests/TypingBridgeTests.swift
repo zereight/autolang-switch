@@ -77,9 +77,9 @@ final class TypingBridgeTests: XCTestCase {
         bridge.toggle()
         XCTAssertEqual(field.text, "dkssud ")
         XCTAssertEqual(bridge.mode, .en)
-        // 되돌린 단어는 다음부터 바꾸지 않음
+        // 모드 단추로 되돌린 단어는 기억하지 않음 (기억은 ↺ 마지막 단어 고치기로 함)
         typeAll("dkssud ", bridge)
-        XCTAssertEqual(field.text, "dkssud dkssud ")
+        XCTAssertEqual(field.text, "dkssud 안녕 ")
     }
 
     func testFixLastConvertsUnconvertedWord() throws {

@@ -85,23 +85,48 @@ final class TypingSwitchTests: XCTestCase {
         XCTAssertEqual(s.mode, .en)
     }
 
-    func testToggleRightAfterTheWordUndoesAndRemembers() {
+    func testFixLastRightAfterTheWordUndoesAndRemembers() {
         let s = session(.en)
         var f = FakeField()
         f.type(s, "dkssyd ")
-        if let e = s.toggle() { f.apply(e) }
+        if let e = s.fixLast() { f.apply(e) }
         XCTAssertEqual(f.text, "dkssyd ")
         XCTAssertEqual(s.mode, .en)
         f.type(s, "dkssyd ")
         XCTAssertEqual(f.text, "dkssyd dkssyd ")
     }
 
-    func testToggleWhileTypingUndoesAndRemembers() {
+    func testToggleWhileTypingUndoesWithoutRemembering() {
         let s = session(.en)
         var f = FakeField()
         f.type(s, "dkss")
         XCTAssertEqual(f.text, "안ㄴ")
         if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "dkss")
+        f.type(s, "yd ")
+        XCTAssertEqual(f.text, "dkssyd ")
+        XCTAssertEqual(s.learnedCount, 0)
+    }
+
+    func testToggleTwiceRightAfterTheWordRedoes() {
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "dkssyd ")
+        let switched = f.text
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "dkssyd ")
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, switched)
+        XCTAssertEqual(s.mode, .ko)
+        XCTAssertEqual(s.learnedCount, 0)
+    }
+
+    func testFixLastWhileTypingUndoesAndRemembers() {
+        let s = session(.en)
+        var f = FakeField()
+        f.type(s, "dkss")
+        XCTAssertEqual(f.text, "안ㄴ")
+        if let e = s.fixLast() { f.apply(e) }
         XCTAssertEqual(f.text, "dkss")
         f.type(s, "yd ")
         XCTAssertEqual(f.text, "dkssyd ")

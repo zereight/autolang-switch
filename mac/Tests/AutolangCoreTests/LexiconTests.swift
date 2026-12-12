@@ -160,13 +160,13 @@ final class LexiconSessionTests: XCTestCase {
         XCTAssertEqual(f.text, "low가,")
     }
 
-    func testToggleRightAfterSplitUndoesAndRemembers() {
+    func testFixLastRightAfterSplitUndoesAndRemembers() {
         let s = session(.en)
         var f = FakeField()
         f.type(s, "lowrk ")
         XCTAssertEqual(f.text, "low가 ")
-        // 한/영 키: 방금 바꾼 단어를 되돌리고 그 단어는 다음부터 나누지 않음
-        if let e = s.toggle() { f.apply(e) }
+        // 마지막 단어 고치기: 방금 바꾼 단어를 되돌리고 그 단어는 다음부터 나누지 않음
+        if let e = s.fixLast() { f.apply(e) }
         XCTAssertEqual(f.text, "lowrk ")
         XCTAssertEqual(s.mode, .en)
         f.type(s, "lowrk ")
@@ -237,12 +237,12 @@ final class LexiconSessionTests: XCTestCase {
         XCTAssertFalse(lex.shortEnglish("go", mode: .ko))  // 해
     }
 
-    func testShortEnglishToggleUndoesAndRemembers() {
+    func testShortEnglishFixLastUndoesAndRemembers() {
         let s = session(.ko)
         var f = FakeField()
         f.type(s, "ci ")
         XCTAssertEqual(f.text, "ci ")
-        if let e = s.toggle() { f.apply(e) }  // 한/영 키: 방금 바꾼 단어를 되돌리고 그 단어는 다시 안 바꿈
+        if let e = s.fixLast() { f.apply(e) }  // 마지막 단어 고치기: 방금 바꾼 단어를 되돌리고 그 단어는 다시 안 바꿈
         XCTAssertEqual(f.text, "챠 ")
         XCTAssertEqual(s.mode, .ko)
         f.type(s, "ci ")
@@ -387,16 +387,29 @@ final class LexiconSessionTests: XCTestCase {
         XCTAssertEqual(f3.text, "한2가가 ")
     }
 
-    func testEnglishDigitTokenToggleUndoesAndRemembers() {
+    func testEnglishDigitTokenFixLastUndoesAndRemembers() {
         let s = session(.ko)
         var f = FakeField()
         f.type(s, "e2e ")
         XCTAssertEqual(f.text, "e2e ")
-        if let e = s.toggle() { f.apply(e) }  // 한/영 키: 방금 바꾼 단어를 되돌리고 그 단어는 다시 안 바꿈
+        if let e = s.fixLast() { f.apply(e) }  // 마지막 단어 고치기: 방금 바꾼 단어를 되돌리고 그 단어는 다시 안 바꿈
         XCTAssertEqual(f.text, "ㄷ2ㄷ ")
         XCTAssertEqual(s.mode, .ko)
         f.type(s, "e2e ")
         XCTAssertEqual(f.text, "ㄷ2ㄷ ㄷ2ㄷ ")
+    }
+
+    func testEnglishDigitTokenToggleUndoesAndToggleAgainRedoes() {
+        let s = session(.ko)
+        var f = FakeField()
+        f.type(s, "e2e ")
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "ㄷ2ㄷ ")
+        XCTAssertEqual(s.mode, .ko)
+        if let e = s.toggle() { f.apply(e) }
+        XCTAssertEqual(f.text, "e2e ")
+        XCTAssertEqual(s.mode, .en)
+        XCTAssertEqual(s.learnedCount, 0)
     }
 
     func testEnglishDigitTokenFollowedByDetachedParticleAndJoiner() {
@@ -437,7 +450,7 @@ final class LexiconSessionTests: XCTestCase {
         var f = FakeField()
         f.type(s, "dh ")
         XCTAssertEqual(f.text, "오 ")
-        if let e = s.toggle() { f.apply(e) }
+        if let e = s.fixLast() { f.apply(e) }
         XCTAssertEqual(f.text, "dh ")
         f.type(s, "dh ")
         XCTAssertEqual(f.text, "dh dh ")

@@ -86,8 +86,18 @@ public final class Session {
         let mode: InputMode
         let delete: Int
         let insert: String
+        /// 지금 입력칸에 보이는 바뀐 모습(끝 키 포함, 글자 수 = delete)과 그때의 모드. 한/영 키로 되돌린 것을 다시 되돌릴 때 씀
+        let back: String
+        let backMode: InputMode
+
+        /// 이 되돌리기를 취소하는 편집 정보
+        var reversed: Undo { Undo(key: key, mode: backMode, delete: insert.count, insert: back, back: insert, backMode: mode) }
     }
     private var undo: Undo?
+    /// 한/영 키로 방금 되돌린 단어. 바로 한/영 키를 한 번 더 누르면 다시 바꿈. 다음 키를 치면 사라짐
+    private var redo: (undo: Undo, convert: InputMode?)?
+    /// 단어를 치는 중에 마지막 단어 고치기로 언어를 정했는지 (단어 끝에서 기억함)
+    private var fixedWhileTyping = false
 
     /// 바뀌지 않고 끝난 마지막 단어(또는 덩어리). 그 뒤로 아무 키도 치지 않았을 때만 남음
     struct Finished {
@@ -235,11 +245,13 @@ public final class Session {
         keys = ""
         shown = ""
         undo = nil
+        redo = nil
         finished = nil
         afterEnglish = false
         switchedEarly = false
         userToggled = false
         switchedEarlyOnce = false
+        fixedWhileTyping = false
         endCompound()
     }
 
@@ -269,6 +281,7 @@ public final class Session {
 
     public func handle(_ input: KeyInput) -> Reaction {
         finished = nil
+        redo = nil
         switch input {
         case .letter(let ch):
             // 숫자는 단어 중간에서만 단어의 일부임 (e2e, k8s). 첫머리 숫자(2024, 3개)는 예전처럼 판정 없이 단어를 끊음
@@ -281,6 +294,7 @@ public final class Session {
                 switchedEarly = false
                 userToggled = false
                 switchedEarlyOnce = false
+                fixedWhileTyping = false
             }
             afterJoiner = false
             keys.append(ch)
@@ -302,7 +316,7 @@ public final class Session {
                 return .pass
             }
             keys.removeLast()
-            if keys.isEmpty { switchedEarly = false; userToggled = false; switchedEarlyOnce = false }
+            if keys.isEmpty { switchedEarly = false; userToggled = false; switchedEarlyOnce = false; fixedWhileTyping = false }
             if mode == .en {
                 shown.removeLast()
                 return .pass
@@ -322,15 +336,17 @@ public final class Session {
                 endCompound()
                 return .pass
             }
-            let early = switchedEarly, toggled = userToggled, earlyOnce = switchedEarlyOnce
+            let early = switchedEarly, toggled = userToggled, earlyOnce = switchedEarlyOnce, fixed = fixedWhileTyping
             switchedEarly = false
             userToggled = false
             switchedEarlyOnce = false
+            fixedWhileTyping = false
             if early, !keys.contains(where: Self.isDigit), let reaction = boundaryAfterTypingSwitch(text) { return reaction }
             if keys.contains(where: Self.isDigit), let reaction = boundaryWithDigits(text) { return reaction }
             if toggled && earlyOnce && mode == wordMode {
-                // 치는 중에 바뀐 것을 한/영 키로 되돌린 단어: 사용자가 정한 대로 두고 기억함
-                keptAsTyped.insert(Self.keepKey(keys, wordMode))
+                // 치는 중에 바뀐 것을 되돌린 단어: 사용자가 정한 대로 둠. 기억은 마지막 단어 고치기로 되돌렸을 때만 함
+                // (한/영 키는 다음 단어를 반대 언어로 치려고 누르는 일이 많아서 기억하면 멀쩡한 단어가 쌓임)
+                if fixed { keptAsTyped.insert(Self.keepKey(keys, wordMode)) }
                 afterEnglish = text == " " && mode == .en
                 if Self.joiners.contains(text) {
                     if segments.isEmpty { compoundMode = wordMode }
@@ -391,7 +407,8 @@ public final class Session {
 
             if let edit = reaction.edit {
                 undo = Undo(key: wordKey, mode: startMode, delete: edit.insert.count + text.count,
-                            insert: String(Array(typedShown).suffix(edit.delete)) + text)
+                            insert: String(Array(typedShown).suffix(edit.delete)) + text,
+                            back: edit.insert + text, backMode: mode)
             } else {
                 finished = Finished(key: wordKey, parts: parts, seps: seps, shown: display, end: text, lang: mode)
             }
@@ -484,7 +501,8 @@ public final class Session {
         let reaction: Reaction = edit.delete == 0 && edit.insert.isEmpty ? .pass : .replace(edit, repost: true)
         if target != original {
             // 처음 친 모습으로 되돌릴 수 있게 함 (한/영 키, 마지막 단어 고치기)
-            undo = Undo(key: wordKey, mode: typedMode, delete: target.count + text.count, insert: original + text)
+            undo = Undo(key: wordKey, mode: typedMode, delete: target.count + text.count, insert: original + text,
+                        back: target + text, backMode: lang)
         } else {
             finished = Finished(key: wordKey, parts: [keys], seps: [], shown: target, end: text, lang: mode)
         }
@@ -509,7 +527,8 @@ public final class Session {
         if mode == .ko, !keptAsTyped.contains(wordKey), convertWords[wordKey] == nil,
            lexicon?.englishAlnum(keys, mode: mode) == true {
             let edit = Self.diff(shown, keys)
-            undo = Undo(key: wordKey, mode: .ko, delete: keys.count + text.count, insert: shown + text)
+            undo = Undo(key: wordKey, mode: .ko, delete: keys.count + text.count, insert: shown + text,
+                        back: keys + text, backMode: .en)
             lastLexicon = (keys.count, 0)
             mode = .en
             afterEnglish = text == " "
@@ -566,22 +585,37 @@ public final class Session {
         return nil
     }
 
-    private func undoLast(_ u: Undo) -> Edit {
+    /// 방금 바꾼 단어를 되돌림. learn이면 친 그대로 기억해서 다음부터 바꾸지 않음(마지막 단어 고치기).
+    /// 한/영 키는 기억하지 않고, 바로 한 번 더 누르면 다시 바꿀 수 있게 redo를 남김
+    private func undoLast(_ u: Undo, learn: Bool) -> Edit {
         undo = nil
         mode = u.mode
-        keptAsTyped.insert(u.key)
-        convertWords.removeValue(forKey: u.key)
+        let convert = convertWords.removeValue(forKey: u.key)
+        if learn {
+            keptAsTyped.insert(u.key)
+            redo = nil
+        } else {
+            redo = (u.reversed, convert)
+        }
         return Edit(delete: u.delete, insert: u.insert)
     }
 
-    /// 한/영 키. 방금 바꾼 단어가 있으면 되돌리고, 아니면 모드를 바꾸며 지금 단어도 새 모드로 다시 씀.
-    /// 돌려준 편집은 키를 막을 필요 없이 바로 적용하면 됨.
+    /// 한/영 키. 방금 바꾼 단어가 있으면 되돌리고(기억하지 않음), 방금 되돌린 단어가 있으면 다시 바꾸고,
+    /// 아니면 모드를 바꾸며 지금 단어도 새 모드로 다시 씀. 돌려준 편집은 키를 막을 필요 없이 바로 적용하면 됨.
     public func toggle() -> Edit? {
         // 덩어리 도중에 한/영 키를 누르면 사용자가 정한 것으로 보고 덩어리 판정을 하지 않음
         endCompound()
         finished = nil
         afterEnglish = false
-        if let u = undo { return undoLast(u) }
+        if let u = undo { return undoLast(u, learn: false) }
+        if let r = redo {
+            // 되돌린 직후 한/영 키를 또 누름: 되돌리기를 취소하고, 다시 한/영 키로 되돌릴 수 있게 함
+            redo = nil
+            if let c = r.convert { convertWords[r.undo.key] = c }
+            undo = r.undo.reversed
+            mode = r.undo.mode
+            return Edit(delete: r.undo.delete, insert: r.undo.insert)
+        }
         mode = mode.other
         guard !keys.isEmpty else { return nil }
         // 단어를 치는 중에 누르면 사용자가 언어를 정한 것으로 보고 이 단어에서는 치는 중에 바꾸지 않음
@@ -599,8 +633,9 @@ public final class Session {
         afterEnglish = false
         if let u = undo {
             endCompound()
-            return undoLast(u)
+            return undoLast(u, learn: true)
         }
+        redo = nil
         if let f = finished {
             finished = nil
             endCompound()
@@ -608,10 +643,13 @@ public final class Session {
             let target = Self.join(f.parts.map { render($0, lang) }, f.seps)
             keptAsTyped.remove(f.key)
             convertWords[f.key] = lang
-            undo = Undo(key: f.key, mode: f.lang, delete: target.count + f.end.count, insert: f.shown + f.end)
+            undo = Undo(key: f.key, mode: f.lang, delete: target.count + f.end.count, insert: f.shown + f.end,
+                        back: target + f.end, backMode: lang)
             mode = lang
             return Self.diff(f.shown + f.end, target + f.end)
         }
-        return keys.isEmpty ? nil : toggle()
+        guard !keys.isEmpty else { return nil }
+        fixedWhileTyping = true
+        return toggle()
     }
 }
