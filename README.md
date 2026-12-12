@@ -92,6 +92,8 @@ SIGN_IDENTITY="Apple Development: ..." ./scripts/build_app.sh   # mac/build/Auto
   단어 중간 초기화 사유, 탭 시간 초과, 입력 소스 변경, 느린 비밀번호 칸 확인)만 남김. 입력한 글자와 키 코드는 남기지 않음
 - `autolang --model ../models/detector.json --mode ko type "lowfh gowntpdy "`: 키를 실제 앱의 Session과 같은 경로로 흘려서 결과 글자를 보여 줌 (개발용)
 - 처음 실행할 때 손쉬운 사용 권한이 필요함. 다른 한영 자동 전환 앱과 같이 켜면 안 됨
+- 처음 실행하면 안내 창이 뜸: 손쉬운 사용 권한, ABC 자판, 써 보기 칸(`dkssudgktpdy` → 안녕하세요) 순서이고, 권한과 자판이 준비되면 써 보기 칸이 열림.
+  이미 권한과 ABC 자판이 있는 기존 사용자에게는 뜨지 않고, 메뉴의 "시작 안내 보기…"로 다시 열 수 있음
 
 ### 실제 타이핑 벤치마크
 `autolang-bench`가 테스트 창을 띄워 키를 보내고, 창에 남은 글자를 기대 결과와 비교함. 대상 앱의 모드는 메뉴바 항목 제목(`가`/`A`)으로 읽고,

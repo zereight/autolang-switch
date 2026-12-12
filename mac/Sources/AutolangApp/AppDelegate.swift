@@ -16,6 +16,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var foreignSource = false
     var wasActive = false
     var permissionTimer: Timer?
+    lazy var onboarding = Onboarding(
+        status: { [unowned self] in
+            .init(trusted: tap?.isRunning ?? false, hasLatin: sources.hasLatin, loginItem: loginItemEnabled)
+        },
+        openAccessibility: { [unowned self] in openAccessibility() },
+        toggleLoginItem: { [unowned self] in toggleLoginItem() },
+        prepareTry: { [unowned self] in
+            tap?.reset("onboarding")
+            tap?.session.setMode(.en)
+            refresh()
+        },
+        finished: { [unowned self] in defaults.set(true, forKey: "onboardingDone") }
+    )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let detector = loadDetector() else {
@@ -60,6 +73,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         updateActive()
         startTapWhenTrusted()
+        // 처음 실행이면 안내 창을 띄움. 이미 권한과 자판이 준비된 기존 사용자에게는 띄우지 않음
+        if !defaults.bool(forKey: "onboardingDone") {
+            if tap.isRunning && sources.hasLatin {
+                defaults.set(true, forKey: "onboardingDone")
+            } else {
+                onboarding.show()
+            }
+        }
     }
 
     func loadDetector() -> Detector? {
@@ -185,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(NSMenuItem(title: "진단 기록에는 입력한 글자가 남지 않아요", action: nil, keyEquivalent: ""))
         }
         menu.addItem(.separator())
+        menu.addItem(item("시작 안내 보기…", #selector(showOnboarding)))
         menu.addItem(NSMenuItem(title: "바뀐 직후 한/영 키를 누르면 되돌려요", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "외부로 아무것도 보내지 않아요", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -283,6 +305,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showDiagnostics() {
         NSWorkspace.shared.activateFileViewerSelecting([Diag.shared.url])
     }
+
+    @objc func showOnboarding() { onboarding.show() }
 
     @objc func openAccessibility() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
