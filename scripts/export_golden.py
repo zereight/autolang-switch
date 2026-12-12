@@ -102,8 +102,14 @@ def main() -> None:
             keys += [rng.choice(free) + train.ko_to_en(w) for w in rng.sample(ko, 700)]
         keys += [rng.choice(stems) + train.ko_to_en(w) for w in rng.sample(ko, 700)]
         keys += [rng.choice(stems).upper() + train.ko_to_en(w) for w in rng.sample(ko, 200)]
+        # 개발 약어 (autolang/lexicon.py의 DEV_ABBR): 소문자, 모두 대문자, 첫 글자만 대문자, 한 글자만 대문자와 낱자음만 읽히는 3글자 영어 단어.
+        # 앞의 표본 추출 순서를 바꾸지 않게 맨 끝에 붙임
         keys += [train.ko_to_en(w) for w in rng.sample(ko, 3000) if len(train.ko_to_en(w)) >= 7]
         keys += [rng.choice(stems) + rng.choice(stems) for _ in range(600)]
+        abbr = sorted(lex.dev_abbr)
+        keys += abbr + [k.upper() for k in abbr] + [k.capitalize() for k in abbr] + [k[0] + k[1:].upper() for k in abbr if len(k) > 2]
+        keys += [k.upper() for k in sorted(lex.short_en)[:80]] + ["THE", "AND", "OK", "ID", "DH", "SQLX", "SQ1", "S"]
+        keys += [w for w in rng.sample(en, 4000) if len(w) == 3 and not any(c in "yuiophjklbnm" for c in w)]
     cases = []
     for k in keys:
         for mode in ("en", "ko"):

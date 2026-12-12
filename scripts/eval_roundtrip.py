@@ -12,7 +12,8 @@
 사전은 단어의 80%로만 만든 것으로 바꿔서(트리와 언어 모델은 배포 모델 그대로) 보류 20% 단어가 사전 덕을 보지 않게 함.
 정답과 다르면 실패: 문장 단위 성공률, 토큰 종류별 실패율, 앞 토큰 -> 이 토큰 전환별 실패율, 문장에서 처음 틀린 곳의 종류, 예시를 보여 줌.
 처음 틀린 곳 뒤는 모드가 틀어진 영향일 수 있어서 따로 세지 않음.
-마지막에 흔한 개발 단어(css, sql, aws ...)를 배포 모델 그대로 한글 모드로 쳐서 영어로 되돌아오는지 길이별로 잼.
+마지막에 개발 약어(css, sql, aws ...)를 배포 모델 그대로 한글 모드로 쳐서 영어로 되돌아오는지 잼: 목록에 있는 흔한 단어(퇴행 확인)와
+목록에 없는 약어(일반화), 소문자와 모두 대문자(SQL)로 쳤을 때를 따로 셈.
 """
 from __future__ import annotations
 
@@ -39,6 +40,9 @@ DEV_COMMON = """css html sql ssh aws gcp jwt cli cdn dns tcp udp http https json
 spa seo cors csrf xss rpc grpc ssl tls vpn cpu gpu ram ssd ios pip uv tsx jsx zod vue lint test build push pull merge fork repo bug fix pr
 ci cd mr diff log curl wget sudo chmod grep sed awk make cmake gcc clang rust go java kotlin swift ruby php perl lua dart node deno redis
 kafka mysql mongo docker helm k8s eks ecs s3 ec2 rds sqs sns iam vpc ami cdk sam""".split()
+# 목록(DEV_ABBR)에 일부러 넣지 않은 약어. 목록 밖의 약어가 얼마나 되돌아오는지 재는 용도라서, 여기 있는 것을 목록에 더하면 이 수치의 의미가 없어짐
+DEV_HELD_OUT = """bff cdp cron dpi dsl ebs efs elb emr etcd faas fpga hmr hpc hsts idp iot jira jpa jpeg kms ldap lan lsp mfa mtls nat nfs nvme ogg pdf png ppt qps
+rbac rdp rss sast sla slo snmp spdx sre svg tdd tgz tpu ttl ulid vcs vlan wal wan wsl xhr xlsx yml zlib""".split()
 EN_DIGIT = ["e2e", "k8s", "i18n", "a11y", "mp3", "web3", "h264", "b2b", "p2p", "react18"]
 CHAT = ["ㅋㅋ", "ㅋㅋㅋ", "ㅠㅠ", "ㅎㅎ", "ㄱㅅ", "ㅇㅇ"]
 PUNCT = [".", ","]
@@ -96,6 +100,7 @@ def main() -> None:
     ap.add_argument("--show", type=int, default=25, help="보여 줄 실패 예시 수")
     ap.add_argument("--min-ko-count", type=int, default=20, help="한국어 단어는 말뭉치에서 이 횟수 이상 나온 것만 씀 (드문 단어는 영어와 겹쳐 구분이 안 됨)")
     ap.add_argument("--min-en-count", type=int, default=50, help="영어 단어도 마찬가지 (자막 잡음 단어 sby, sqtop을 거름)")
+    ap.add_argument("--dump", type=Path, help="틀린 문장을 JSON 줄로 저장함 (두 모델의 결과를 비교하는 용도)")
     ap.add_argument("--binary", type=Path, default=ROOT / "mac/.build/release/autolang")
     args = ap.parse_args()
     if not args.binary.exists():
@@ -183,6 +188,13 @@ def main() -> None:
             if t[0] == "en_glued" and i < len(got_toks):
                 by_stem[t[2][:2].lower()][1] += 1
                 by_stem[t[2][:2].lower()][0] += got_toks[i] != t[1]
+    if args.dump:
+        with args.dump.open("w", encoding="utf-8") as f:
+            for (mode, toks), out in zip(meta, outs):
+                text = out.split("\t", 1)[1] if "\t" in out else out
+                want = " ".join(t[1] for t in toks) + " "
+                if text != want:
+                    f.write(json.dumps({"mode": mode, "keys": " ".join(t[2] for t in toks), "kinds": [t[0] for t in toks], "want": want, "got": text}, ensure_ascii=False) + "\n")
     n = sum(tot.values())
     print(f"문장 {args.sentences}개 x 시작 모드 2개 = {n}건, 사전은 80%만 (보류 단어)")
     print(f"문장 단위 성공: 영문 시작 {ok['en'] / tot['en']:.3f}, 한글 시작 {ok['ko'] / tot['ko']:.3f}, 토큰 수가 달라진 문장 {count_mismatch}건")
@@ -225,21 +237,28 @@ def main() -> None:
 
 
 def dev_words_check(binary: Path) -> None:
-    """흔한 개발 단어를 배포 모델 그대로 한글 모드로 쳐서 영어로 되돌아오는지 길이별로 잼."""
+    """개발 약어를 배포 모델 그대로 한글 모드로 쳐서 영어로 되돌아오는지 잼. 소문자와 모두 대문자(SQL)로 쳤을 때를 나눠서 잼.
+
+    DEV_COMMON은 목록(DEV_ABBR)과 겹치는 흔한 단어라 퇴행 확인용이고, DEV_HELD_OUT은 목록에 없는 약어라 일반화를 재는 수치임."""
     tmp = Path(tempfile.mkdtemp(prefix="roundtrip-dev-"))
-    (tmp / "in.tsv").write_text("".join(f"ko\t{w} \n" for w in DEV_COMMON), encoding="utf-8")
-    res = subprocess.run([str(binary), "--model", str(ROOT / "models/detector.json"), "batch", str(tmp / "in.tsv")],
-                         capture_output=True, text=True, check=True)
-    got = [line.split("\t", 1)[1].strip() for line in res.stdout.split("\n")[: len(DEV_COMMON)]]
-    bad = [(w, g) for w, g in zip(DEV_COMMON, got) if g != w]
-    by_len: dict[int, list[int]] = defaultdict(lambda: [0, 0])
-    for w in DEV_COMMON:
-        by_len[min(len(w), 5)][1] += 1
-    for w, _ in bad:
-        by_len[min(len(w), 5)][0] += 1
-    print(f"\n== 흔한 개발 단어 {len(DEV_COMMON)}개를 한글 모드로 쳤을 때 영어로 못 되돌린 것 {len(bad)}개 (배포 모델)")
-    print("  길이별: " + "  ".join(f"{k}{'+' if k == 5 else ''}글자 {v[0]}/{v[1]}" for k, v in sorted(by_len.items())))
-    print("  못 되돌린 것: " + "  ".join(f"{w}->{g}" for w, g in bad))
+    groups = {"흔한 개발 단어": DEV_COMMON, "목록에 없는 약어": DEV_HELD_OUT}
+    print()
+    for name, words in groups.items():
+        for form, fn in (("소문자", str.lower), ("대문자", str.upper)):
+            toks = [fn(w) for w in words]
+            (tmp / "in.tsv").write_text("".join(f"ko\t{t} \n" for t in toks), encoding="utf-8")
+            res = subprocess.run([str(binary), "--model", str(ROOT / "models/detector.json"), "batch", str(tmp / "in.tsv")],
+                                 capture_output=True, text=True, check=True)
+            got = [line.split("\t", 1)[1].strip() for line in res.stdout.split("\n")[: len(toks)]]
+            bad = [(t, g) for t, g in zip(toks, got) if g != t]
+            by_len: dict[int, list[int]] = defaultdict(lambda: [0, 0])
+            for t in toks:
+                by_len[min(len(t), 5)][1] += 1
+            for t, _ in bad:
+                by_len[min(len(t), 5)][0] += 1
+            print(f"== {name} {len(toks)}개를 {form}로 한글 모드에서 쳤을 때 영어로 못 되돌린 것 {len(bad)}개 (배포 모델)")
+            print("  길이별: " + "  ".join(f"{k}{'+' if k == 5 else ''}글자 {v[0]}/{v[1]}" for k, v in sorted(by_len.items())))
+            print("  못 되돌린 것: " + "  ".join(f"{t}->{g}" for t, g in bad[:40]))
 
 
 def lex_common(words):

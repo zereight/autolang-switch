@@ -15,6 +15,9 @@
 // 7. 영어 단어 바로 뒤에 띄어쓰기 없이 붙은 한국어 (`ci다돌면`, `PR올리고`): 1번과 같은 분리인데 꼬리가 조사/어미 목록에 없음.
 //    꼬리는 한글로 읽으면 온전한 음절이고 트리의 P(KO)가 아주 높아야 하고, 앞부분은 한국어 어절의 시작으로 드물어야 함 (free_stems).
 //    1번으로 안 나뉠 때만 씀 (autolang/lexicon.py의 free_split).
+// 8. 개발 약어 (`css`=ㅊㄴㄴ, `sql`=ㄴ비, `dns`=운, `SQL`=ㄴ삐): 약어 목록(devAbbr)은 영어 사전에 들어 있고, 낱자음이 든 3키 읽기를 푸는 것은
+//    consonantOnlyMinLen(모델 파일의 값 3)이 하고, 흔한 한국어 단어와 겹치지 않는 약어는 short_en에 들어 있음. 모든 글자를 대문자로 친
+//    두 글자 이상의 토큰(THE, SQL, DNS)은 읽기가 달라지거나 한국어와 겹쳐도 영어로 봄 (shortEnglish).
 // 5. 영어 단어 바로 뒤에 떨어져 온 조사와 부사 (`ci eh`=ci 도, `ci Eh`=ci 또): 대상 낱말(context_words)은 여기서 읽고 키가 한글로 읽은 결과로 맞춤.
 //    앞 단어가 영어인지는 Session이 판단함.
 
@@ -32,6 +35,8 @@ public final class Lexicon: Decodable, @unchecked Sendable {
     let contextWords: Set<String>
     /// 한글로 읽으면 온전한 음절이지만 한국어 어절의 시작으로는 드문 영어 단어의 키 (ci=챠, 소문자). 예전 모델 파일에는 없음
     let freeStems: Set<String>
+    /// 대문자로 친 개발 약어(SQL, DNS)를 영어로 되돌릴 키 (소문자). 예전 모델 파일에는 없음
+    let devAbbr: Set<String>
     let freeTailMinKeys: Int
     let freeTailPKoMin: Double
     let shortStems: Set<String>
@@ -56,6 +61,7 @@ public final class Lexicon: Decodable, @unchecked Sendable {
         case shortEn = "short_en"
         case contextWords = "context_words"
         case freeStems = "free_stems"
+        case devAbbr = "dev_abbr"
         case freeTailMinKeys = "free_tail_min_keys"
         case freeTailPKoMin = "free_tail_p_ko_min"
         case shortStems = "short_stems"
@@ -79,6 +85,7 @@ public final class Lexicon: Decodable, @unchecked Sendable {
         shortEn = Set(try c.decodeIfPresent([String].self, forKey: .shortEn) ?? [])
         contextWords = Set(try c.decodeIfPresent([String].self, forKey: .contextWords) ?? [])
         freeStems = Set(try c.decodeIfPresent([String].self, forKey: .freeStems) ?? [])
+        devAbbr = Set(try c.decodeIfPresent([String].self, forKey: .devAbbr) ?? [])
         freeTailMinKeys = try c.decodeIfPresent(Int.self, forKey: .freeTailMinKeys) ?? 6
         freeTailPKoMin = try c.decodeIfPresent(Double.self, forKey: .freeTailPKoMin) ?? 0.97
         shortStems = Set(try c.decode([String].self, forKey: .shortStems))
@@ -98,7 +105,7 @@ public final class Lexicon: Decodable, @unchecked Sendable {
                 contextWords: [String] = [], shortStems: [String] = ["ui", "ux", "io"],
                 minStem: Int = 3, stemPKoMax: Double = 0.5, enStemPKoMax: Double = 0.05, consonantOnlyMinLen: Int = 4,
                 shapePEnMin: Double? = nil, acronymMaxKeys: Int? = nil,
-                freeStems: [String] = [], freeTailMinKeys: Int = 6, freeTailPKoMin: Double = 0.97) {
+                freeStems: [String] = [], freeTailMinKeys: Int = 6, freeTailPKoMin: Double = 0.97, devAbbr: [String] = []) {
         self.english = Set(english.map { $0.lowercased() })
         self.chat = Set(chat)
         self.tailKeys = Set(tailKeys)
@@ -106,6 +113,7 @@ public final class Lexicon: Decodable, @unchecked Sendable {
         self.shortEn = Set(shortEn)
         self.contextWords = Set(contextWords)
         self.freeStems = Set(freeStems)
+        self.devAbbr = Set(devAbbr)
         self.freeTailMinKeys = freeTailMinKeys
         self.freeTailPKoMin = freeTailPKoMin
         self.shortStems = Set(shortStems)
@@ -314,7 +322,10 @@ public final class Lexicon: Decodable, @unchecked Sendable {
     /// 한글 모드로 친 짧은 영어 단어(ci=챠)이면 참. 영문 모드에서는 이미 영어로 보임.
     /// Shift로 읽기가 달라지는 키(The=쏟)는 목록을 고른 소문자 읽기와 다르므로 제외함 (CI, AND는 같은 읽기라 포함).
     public func shortEnglish(_ keys: String, mode: InputMode) -> Bool {
+        guard mode == .ko else { return false }
         let low = keys.lowercased()
-        return mode == .ko && shortEn.contains(low) && Dubeolsik.toHangul(keys) == Dubeolsik.toHangul(low)
+        if shortEn.contains(low) && Dubeolsik.toHangul(keys) == Dubeolsik.toHangul(low) { return true }
+        // 모든 글자를 대문자로 친 두 글자 이상의 토큰(THE, SQL, DNS)은 읽기가 달라지거나 한국어와 겹쳐도 영어로 봄
+        return keys.count >= 2 && keys.allSatisfy { $0.isASCII && $0.isUppercase } && (shortEn.contains(low) || devAbbr.contains(low))
     }
 }

@@ -29,6 +29,10 @@
    앞부분을 한글로 읽어 온전한 음절이면(`ci`=챠) 한국어 어절의 시작으로 20번 이하만 나온 단어(free_stems)만 허용하고,
    낱자모가 남으면(`pr`=ㅔㄱ) 채팅 자모가 아니고 이어 붙여 읽어도 낱자모가 남을 때 허용함. 1번으로 안 나뉠 때만 씀.
 
+8. 개발 약어 (`css`=ㅊㄴㄴ, `sql`=ㄴ비, `dns`=운, `SQL`=ㄴ삐): 목록(DEV_ABBR)을 영어 사전에 더하고, 낱자음이 든 3키 읽기는 채팅 약어가 아니라서 풀고(2키 `ㅅㄱ`, `ㅇㅇ`은 그대로 막음),
+   한글로 읽은 것이 흔한 한국어 단어가 아닌 약어는 4번의 목록에도 더함. 대문자로 친 약어(`SQL`, `DNS`, `SNS`)는 읽기가 달라지거나 한국어와 겹쳐도 영어로 봄:
+   한국어를 모든 글자에 Shift를 눌러 칠 일이 없기 때문임.
+
 상수는 모두 모델 파일(models/detector.json의 "lexicon")에 같이 저장함. Swift(mac/Sources/AutolangCore/Lexicon.swift)는
 그 값을 읽어 같은 계산을 하고, scripts/export_golden.py의 정답 파일로 맞춰 봄.
 """
@@ -54,8 +58,10 @@ SHORT_STEMS = tuple(sorted("ui ux io os id ip db ci cd pr vm ai ml pc tv qa js t
 EN_STEM_P_KO_MAX = 0.05
 # 한글 모드: 앞부분을 한글로 읽었을 때 낱자모가 있거나, P(KO)가 이 값 이하여야 함
 STEM_P_KO_MAX = 0.5
-# 한글로 읽으면 낱자음만 남는 영어 단어(ㄱㄷㅁㅊㅅ=react)는 채팅 약어(ㅅㄱ, ㄱㅅ, ㅅㅂ)와 모양이 같아서 이 길이부터 바꿈
-CONSONANT_ONLY_MIN_LEN = 4
+# 한글로 읽으면 낱자음만 남는 영어 단어(ㄱㄷㅁㅊㅅ=react)는 채팅 약어(ㅅㄱ, ㄱㅅ, ㅅㅂ)와 모양이 같아서 이 길이부터 바꿈.
+# 3키(css=ㅊㄴㄴ, aws, get)부터 풀어도 오탐이 거의 없음: 보류 한국어 어절 0개, 학습에 안 쓴 희귀 어절 26.6만 개 중 5개(ㅇㅁㅇ ㄱㅊㅎ ㅎㅇㄹ ㅈㄷㄱ ㅆㄷㄱ).
+# 2키(ㅇㅇ, ㅊㅇ)는 영어 사전 단어 163개에 한국어 토큰이 백만당 661개라서 계속 막음. 낱자음 + 음절(sql=ㄴ비)은 채팅 모양이 아니라서 3키부터 풀림
+CONSONANT_ONLY_MIN_LEN = 3
 
 # 짧은 한국어 단어(키 4개 이하)를 영문 모드에서 한글로 바꾸는 조건 (한국어 말뭉치 기준 횟수, 한국어/영어 상대 빈도 비율).
 # 키 3개 이하: 영어 말뭉치 토큰 중 잘못 바뀌는 비율은 0.0007%이고, 한국어 짧은 토큰(전체의 15.5%) 중 바뀌는 비율은 46.2% -> 82.4%
@@ -86,6 +92,23 @@ FREE_TAIL_P_KO_MIN = 0.97
 # 앞부분을 한글로 읽은 것으로 시작하는 한국어 어절이 이 횟수(말뭉치 기준) 이하이면 한국어의 시작이 아닌 것으로 봄 (챠=10회, 믿=5,763회, 책=2,727회)
 FREE_STEM_MAX_STARTS = 20
 FREE_STEM_MAX_KEYS = 12
+# 한글 모드로 쳤을 때 영어로 되돌릴 흔한 개발 약어와 도구 이름 (소문자). 영어 사전에 더하고, 한글로 읽은 것이 흔한 한국어 단어가 아니면 한글 모드 짧은 영어 단어 목록에도 더함.
+# 숫자가 든 것(k8s, ec2, s3)은 english_alnum이 따로 맡음. 목록에 없는 약어는 결정 트리와 사전 규칙에 맡김
+DEV_ABBR = tuple(sorted(set("""
+    js ts py rb rs cs cpp php sql nosql css scss sass html xml json yaml toml csv tsv md mdx jsx tsx vue svelte astro wasm
+    http https tcp udp ip dns dhcp tls ssl ssh sftp ftp smtp imap vpn cdn cors csrf xss sso jwt oauth oidc saml api rest grpc rpc ws wss
+    ajax ssr csr ssg isr spa pwa seo dom url uri uuid cli gui tui sdk ide cmd
+    aws gcp eks ecs rds sqs sns iam vpc ami cdk sam helm kube docker nginx apache
+    orm redis mongo mysql sqlite postgres
+    git npm pnpm yarn npx pip uv vim nvim vi emacs vscode bash zsh curl wget sed awk grep sudo chmod chown tar zip make cmake gcc clang llvm
+    gdb lldb ls cd rm mv cp cat man top ps kill find diff tmux
+    pr mr ci qa ux ui wip lgtm tbh imo fyi asap eta btw faq todo fixme
+    cpu gpu ram rom ssd hdd usb os ios mac pc tv ar vr xr ai ml llm gpt nlp ocr rag mcp
+    crud dto dao mvc mvvm oop fifo lifo lts jvm jdk jre elk etl saas paas iaas
+""".split())))
+# 이 키의 한글 읽기가 한국어 말뭉치에서 이 횟수 이상 나오면 실제 한국어 단어로 보고 소문자로 친 것은 영어로 되돌리지 않음 (운=dns 180, 신=tls 296, 눈=sns 918, 단=eks 773,
+# 약=dir 709, 해=go 13,611). 500으로 두면 신(tls)을 쓰려던 문장 72개가 틀어졌음 (scripts/eval_roundtrip.py). 대문자로 친 것(DNS, TLS)은 이 검사를 하지 않음
+DEV_ABBR_KO_MAX = 100
 # 영어 단어 바로 뒤에서 한글로 볼 낱말. 영어 단어나 약어와 겹치지 않는 것만 고름: 도=eh, 로=fh, 또=Eh(Shift+E=ㄸ).
 # 에=dp(DP), 는=sms(SMS), 든=ems(EMS), 님=sla(SLA)처럼 개발에서 쓰는 약어와 겹치는 조사는 뺌
 CONTEXT_WORDS = ("도", "로", "또")
@@ -148,6 +171,7 @@ class Lexicon:
         shape_p_en_min: float | None = SHAPE_P_EN_MIN,
         acronym_max_keys: int | None = ACRONYM_MAX_KEYS,
         free_stems: frozenset[str] = frozenset(),
+        dev_abbr: frozenset[str] = frozenset(),
     ):
         self.english = english  # 소문자 영어 단어
         self.chat = chat  # 낱자모로만 된 한국어 어절 (ㅋㅋ, ㅠㅠ, ㄱㅅ ...)
@@ -159,6 +183,7 @@ class Lexicon:
         self.shape_p_en_min = shape_p_en_min  # None이면 영어 모양 규칙(english_shape)을 쓰지 않음 (예전 모델 파일)
         self.acronym_max_keys = acronym_max_keys  # None이면 대문자 약어 규칙(english_acronym)을 쓰지 않음 (예전 모델 파일)
         self.free_stems = free_stems  # 한글로 읽으면 온전한 음절이지만 한국어 어절의 시작으로는 드문 영어 단어의 키 (ci=챠, 소문자)
+        self.dev_abbr = dev_abbr  # 대문자로 친 개발 약어(SQL, DNS)를 영어로 되돌릴 키 (소문자). DEV_ABBR 전부
 
     @staticmethod
     def short_korean_keys(ko_counts: dict[str, int], en_counts: dict[str, int]) -> frozenset[str]:
@@ -189,6 +214,19 @@ class Lexicon:
             hangul = en_to_ko(k)
             if all("\uac00" <= ch <= "\ud7a3" for ch in hangul) and hangul not in vocab:
                 keys.add(k)
+        return frozenset(keys)
+
+    @staticmethod
+    def dev_abbr_short_keys(ko_counts: dict[str, int], chat: frozenset[str]) -> frozenset[str]:
+        """DEV_ABBR 중 한글 모드로 쳤을 때 영어로 되돌려도 한국어와 겹치지 않는 키.
+
+        읽기가 채팅 자모(ㅊㅇ이 아니라 ㅋㅋ 같은)이거나 같은 자모의 반복이면 빼고, 한국어 말뭉치에서 DEV_ABBR_KO_MAX번 이상 나오는 읽기도 뺌."""
+        keys = set()
+        for k in DEV_ABBR:
+            hangul = en_to_ko(k)
+            if hangul in chat or _is_repeat(hangul) or ko_counts.get(hangul, 0) >= DEV_ABBR_KO_MAX:
+                continue
+            keys.add(k)
         return frozenset(keys)
 
     @staticmethod
@@ -223,12 +261,14 @@ class Lexicon:
         en_counts: dict[str, int] | None = None,
     ) -> Lexicon:
         # SHORT_STEMS는 정의상 영어 약어라서 단어 목록에 없어도 사전에 넣음 (js, py, ux, vm)
-        english = frozenset(w.lower() for w in en_words if len(w) >= 2) | frozenset(SHORT_STEMS)
+        english = frozenset(w.lower() for w in en_words if len(w) >= 2) | frozenset(SHORT_STEMS) | frozenset(DEV_ABBR)
         chat = frozenset(w for w in ko_words if w and all(is_loose_jamo(c) for c in w))
         short_ko = cls.short_korean_keys(ko_counts, en_counts) if ko_counts and en_counts else frozenset()
         short_en = cls.short_english_keys(en_counts, ko_words) if en_counts else frozenset()
+        if ko_counts:
+            short_en |= cls.dev_abbr_short_keys(ko_counts, chat)
         free_stems = cls.free_stem_keys(english, ko_counts, ko_words) if ko_counts else frozenset()
-        return cls(english, chat, tails, short_ko, short_en, frozenset(CONTEXT_WORDS), free_stems=free_stems)
+        return cls(english, chat, tails, short_ko, short_en, frozenset(CONTEXT_WORDS), free_stems=free_stems, dev_abbr=frozenset(DEV_ABBR))
 
     def to_dict(self) -> dict:
         return {
@@ -239,6 +279,7 @@ class Lexicon:
             "short_en": sorted(self.short_en),
             "context_words": sorted(self.context_words),
             "free_stems": sorted(self.free_stems),
+            "dev_abbr": sorted(self.dev_abbr),
             "free_tail_min_keys": FREE_TAIL_MIN_KEYS,
             "free_tail_p_ko_min": FREE_TAIL_P_KO_MIN,
             "short_stems": list(SHORT_STEMS),
@@ -258,7 +299,7 @@ class Lexicon:
         # tails는 한글 꼬리 목록인데 저장하지 않고 키만 저장하므로, 키 집합을 그대로 씀
         lex = cls(frozenset(d["english"]), frozenset(d["chat"]), (), frozenset(d.get("short_ko", ())),
                   frozenset(d.get("short_en", ())), frozenset(d.get("context_words", ())), d.get("shape_p_en_min"),
-                  d.get("acronym_max_keys"), frozenset(d.get("free_stems", ())))
+                  d.get("acronym_max_keys"), frozenset(d.get("free_stems", ())), frozenset(d.get("dev_abbr", ())))
         lex.tail_keys = frozenset(d["tail_keys"])
         return lex
 
@@ -404,9 +445,15 @@ class Lexicon:
     def short_english(self, keys: str, mode: str) -> bool:
         """한글 모드로 친 짧은 영어 단어(ci=챠)이면 참. 영문 모드에서는 이미 영어로 보임.
 
-        Shift로 읽기가 달라지는 키(The=쏟)는 목록을 고른 소문자 읽기와 다르므로 제외함 (CI, AND는 같은 읽기라 포함)."""
+        Shift로 읽기가 달라지는 키(The=쏟)는 목록을 고른 소문자 읽기와 다르므로 제외함 (CI, AND는 같은 읽기라 포함).
+        단, 모든 글자를 대문자로 친 두 글자 이상의 토큰(THE, SQL, DNS)은 읽기가 달라지거나 한국어와 겹쳐도 영어로 봄: 한국어를 모든 글자에
+        Shift를 눌러 칠 일이 없기 때문이고, 대상은 short_en과 개발 약어(dev_abbr)임."""
+        if mode != "ko":
+            return False
         low = keys.lower()
-        return mode == "ko" and low in self.short_en and en_to_ko(keys) == en_to_ko(low)
+        if low in self.short_en and en_to_ko(keys) == en_to_ko(low):
+            return True
+        return len(keys) >= 2 and keys.isascii() and keys.isalpha() and keys.isupper() and (low in self.short_en or low in self.dev_abbr)
 
     def is_context_word(self, keys: str, mode: str) -> bool:
         """영문 모드로 친 키가 한글로 읽으면 도, 로, 또(eh, fh, Eh)이면 참. 앞 단어가 영어일 때만 한글로 바꾸는 것은 Session이 정함."""
