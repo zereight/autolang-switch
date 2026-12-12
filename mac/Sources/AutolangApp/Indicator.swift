@@ -69,7 +69,7 @@ final class Indicator {
 
     static func text(_ feedback: KeyTap.Feedback, _ mode: InputMode) -> String {
         let glyph = mode == .ko ? "가" : "A"
-        if case .reverted = feedback { return "↩ \(glyph)" }
+        if case .reverted(_, let learned) = feedback { return learned ? "↩ \(glyph) 기억함" : "↩ \(glyph)" }
         return glyph
     }
 

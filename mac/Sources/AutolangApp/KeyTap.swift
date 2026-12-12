@@ -21,8 +21,8 @@ final class KeyTap {
         case converted(keys: Int)
         /// 단어를 치는 중에 바꿈 (단어가 끝나면 converted가 따로 옴)
         case switchedEarly
-        /// 바뀐 단어를 한/영 키나 마지막 단어 고치기로 되돌림
-        case reverted(keys: Int)
+        /// 바뀐 단어를 한/영 키나 마지막 단어 고치기로 되돌림. learned면 이번에 그 단어를 기억함
+        case reverted(keys: Int, learned: Bool)
         /// 안 바뀐 단어를 마지막 단어 고치기로 직접 바꿈
         case fixed
         /// 한/영 키로 모드만 바꿈
@@ -85,7 +85,7 @@ final class KeyTap {
         let undoable = session.convertedKeyCount
         defer {
             if let undoable {
-                onFeedback(.reverted(keys: undoable), session.mode)
+                onFeedback(.reverted(keys: undoable, learned: session.learnedByRevert), session.mode)
             } else if let again = session.convertedKeyCount {
                 // 되돌린 직후 한/영 키를 또 눌러 다시 바꿈
                 onFeedback(.converted(keys: again), session.mode)
@@ -108,7 +108,7 @@ final class KeyTap {
         let undoable = session.convertedKeyCount
         defer {
             if let undoable {
-                onFeedback(.reverted(keys: undoable), session.mode)
+                onFeedback(.reverted(keys: undoable, learned: true), session.mode)
             } else if session.convertedKeyCount != nil {
                 onFeedback(.fixed, session.mode)
             } else if !session.keys.isEmpty {

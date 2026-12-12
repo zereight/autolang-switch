@@ -97,7 +97,7 @@ public final class Session {
     /// 방금 끝난 단어가 바뀐 채로 있으면 그 단어의 키 수 (통계, 화면 표시용). 다음 글자를 치거나 되돌리면 nil
     public var convertedKeyCount: Int? { undo.flatMap { Self.splitKey($0.key)?.keys.count } }
     /// 한/영 키로 방금 되돌린 단어. 바로 한/영 키를 한 번 더 누르면 다시 바꿈. 다음 키를 치면 사라짐
-    private var redo: (undo: Undo, convert: InputMode?)?
+    private var redo: (undo: Undo, convert: InputMode?, reverts: Int?)?
     /// 단어를 치는 중에 마지막 단어 고치기로 언어를 정했는지 (단어 끝에서 기억함)
     private var fixedWhileTyping = false
 
@@ -137,6 +137,15 @@ public final class Session {
     public var keptAsTyped: Set<String> = []
     /// 사용자가 직접 바꾼 단어. (모드, 키)가 같으면 판정 없이 이 언어로 바꿈
     public var convertWords: [String: InputMode] = [:]
+    /// 자동으로 바뀐 단어를 한/영 키로 되돌린 횟수. revertsToLearn번이 되면 keptAsTyped로 옮김.
+    /// 한/영 키는 다음 단어를 다른 언어로 치려고 누르는 일도 많아서 한 번으로는 기억하지 않음
+    public var revertCounts: [String: Int] = [:]
+    /// 같은 단어를 한/영 키로 이만큼 되돌리면 기억함
+    public var revertsToLearn = 3
+    /// 세어 두는 단어 수의 상한. 넘으면 한 번만 되돌린 단어부터 버림
+    static let revertCountLimit = 300
+    /// 방금 한/영 키로 되돌린 단어를 이번에 기억했는지 (화면 표시용). 다음 키에서 거짓이 됨
+    public private(set) var learnedByRevert = false
 
     let decide: (String, InputMode) -> Prediction
     let switchAt: Double
@@ -210,12 +219,14 @@ public final class Session {
     public func forgetLearned() {
         keptAsTyped = []
         convertWords = [:]
+        revertCounts = [:]
     }
 
     /// 기억한 단어 하나를 잊음. 되돌린 단어는 다시 판정하고, 직접 고친 단어는 판정 없이 바꾸지 않음
     public func forget(_ word: LearnedWord) {
         if word.converted == nil {
             keptAsTyped.remove(word.key)
+            revertCounts[word.key] = nil
         } else {
             convertWords.removeValue(forKey: word.key)
         }
@@ -250,6 +261,7 @@ public final class Session {
         redo = nil
         finished = nil
         afterEnglish = false
+        learnedByRevert = false
         switchedEarly = false
         userToggled = false
         switchedEarlyOnce = false
@@ -284,6 +296,7 @@ public final class Session {
     public func handle(_ input: KeyInput) -> Reaction {
         finished = nil
         redo = nil
+        learnedByRevert = false
         switch input {
         case .letter(let ch):
             // 숫자는 단어 중간에서만 단어의 일부임 (e2e, k8s). 첫머리 숫자(2024, 3개)는 예전처럼 판정 없이 단어를 끊음
@@ -588,18 +601,36 @@ public final class Session {
     }
 
     /// 방금 바꾼 단어를 되돌림. learn이면 친 그대로 기억해서 다음부터 바꾸지 않음(마지막 단어 고치기).
-    /// 한/영 키는 기억하지 않고, 바로 한 번 더 누르면 다시 바꿀 수 있게 redo를 남김
+    /// 한/영 키는 횟수만 세다가 revertsToLearn번째에 기억하고, 바로 한 번 더 누르면 다시 바꿀 수 있게 redo를 남김
     private func undoLast(_ u: Undo, learn: Bool) -> Edit {
         undo = nil
         mode = u.mode
         let convert = convertWords.removeValue(forKey: u.key)
         if learn {
             keptAsTyped.insert(u.key)
+            revertCounts[u.key] = nil
             redo = nil
         } else {
-            redo = (u.reversed, convert)
+            // 직접 고친 단어를 되돌린 것은 자동 변환이 틀린 것이 아니므로 세지 않음
+            let before = convert == nil ? revertCounts[u.key] ?? 0 : nil
+            if let before { countRevert(u.key, before + 1) }
+            redo = (u.reversed, convert, before)
         }
         return Edit(delete: u.delete, insert: u.insert)
+    }
+
+    /// 한/영 키로 되돌린 횟수를 적고, 충분히 되돌렸으면 친 그대로 기억함
+    private func countRevert(_ key: String, _ n: Int) {
+        if n >= revertsToLearn {
+            revertCounts[key] = nil
+            keptAsTyped.insert(key)
+            learnedByRevert = true
+            return
+        }
+        revertCounts[key] = n
+        if revertCounts.count > Self.revertCountLimit {
+            revertCounts = revertCounts.filter { $0.value > 1 || $0.key == key }
+        }
     }
 
     /// 한/영 키. 방금 바꾼 단어가 있으면 되돌리고(기억하지 않음), 방금 되돌린 단어가 있으면 다시 바꾸고,
@@ -609,11 +640,17 @@ public final class Session {
         endCompound()
         finished = nil
         afterEnglish = false
+        learnedByRevert = false
         if let u = undo { return undoLast(u, learn: false) }
         if let r = redo {
             // 되돌린 직후 한/영 키를 또 누름: 되돌리기를 취소하고, 다시 한/영 키로 되돌릴 수 있게 함
             redo = nil
             if let c = r.convert { convertWords[r.undo.key] = c }
+            if let before = r.reverts {
+                // 되돌리기를 취소했으니 센 것도, 이번에 기억한 것도 없던 일로 함
+                keptAsTyped.remove(r.undo.key)
+                revertCounts[r.undo.key] = before > 0 ? before : nil
+            }
             undo = r.undo.reversed
             mode = r.undo.mode
             return Edit(delete: r.undo.delete, insert: r.undo.insert)
@@ -633,6 +670,7 @@ public final class Session {
     /// 어느 쪽이든 기억해서 다음부터 그대로 함. 단어를 치는 중이면 한/영 키와 같음.
     public func fixLast() -> Edit? {
         afterEnglish = false
+        learnedByRevert = false
         if let u = undo {
             endCompound()
             return undoLast(u, learn: true)
