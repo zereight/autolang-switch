@@ -93,6 +93,17 @@ def main() -> None:
         keys += [w[:rng.randint(3, len(w))] for w in words if len(w) >= 3]
         keys += [(s + t)[:rng.randint(len(s) + 1, len(s + t))] for s, t in
                  ((rng.choice(stems), rng.choice(tails)) for _ in range(300))]
+        # 영어 단어 + 띄어쓰기 없는 한국어 (ci다돌면=ciekehfaus, PR올리고): 한글로 읽으면 온전한 앞부분(free_stems)과 낱자모가 남는 앞부분,
+        # 한국어 단어만 친 것(오탐 쪽, 믿습니다=ale+습니다), 영어 단어 두 개를 이은 것. 앞의 표본 추출 순서를 바꾸지 않게 맨 끝에 붙임
+        free = sorted(lex.free_stems)
+        keys += ["ciekehfaus", "CIekehfaus", "Ciekehfaus", "PRdhfflrh", "prdhfflrh", "apiTmqnsek"]
+        keys += [train.ko_to_en(w) for w in ("믿습니다", "책임을", "얌전한", "갠적으로", "우리가", "프로그램을")]
+        if free:
+            keys += [rng.choice(free) + train.ko_to_en(w) for w in rng.sample(ko, 700)]
+        keys += [rng.choice(stems) + train.ko_to_en(w) for w in rng.sample(ko, 700)]
+        keys += [rng.choice(stems).upper() + train.ko_to_en(w) for w in rng.sample(ko, 200)]
+        keys += [train.ko_to_en(w) for w in rng.sample(ko, 3000) if len(train.ko_to_en(w)) >= 7]
+        keys += [rng.choice(stems) + rng.choice(stems) for _ in range(600)]
     cases = []
     for k in keys:
         for mode in ("en", "ko"):
