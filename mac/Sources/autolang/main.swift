@@ -4,11 +4,12 @@ import Foundation
 // autolang [--model PATH] [--mode en|ko] keys...
 // autolang [--model PATH] verify GOLDEN.json   (Python 결과와 같은지 확인)
 // autolang [--model PATH] [--mode en|ko] [--typing-switch on] type "키 입력 문장"   (키를 입력칸처럼 흘려서 결과 글자를 보여 줌)
+// autolang [--model PATH] batch INPUT.tsv   (줄마다 "모드<탭>키 입력 문장"을 흘려서 "끝난 모드<탭>결과 글자"를 출력)
 // autolang [--model PATH] [--typing-switch on] batch < 줄마다 "모드<TAB>키"   (scripts/eval_typing_switch.py가 씀)
 //   줄마다 "결과<TAB>치는 중에 바꾼 키 수(없으면 0)<TAB>단어 끝의 모드"를 출력함
 
 func usage() -> Never {
-    FileHandle.standardError.write(Data("usage: autolang [--model PATH] [--mode en|ko] keys... | verify GOLDEN.json\n".utf8))
+    FileHandle.standardError.write(Data("usage: autolang [--model PATH] [--mode en|ko] keys... | verify GOLDEN.json | type TEXT | batch INPUT.tsv\n".utf8))
     exit(2)
 }
 
@@ -125,12 +126,14 @@ if args.first == "verify" {
     exit(mismatches == 0 && lexiconMismatches == 0 && prefixMismatches == 0 ? 0 : 1)
 }
 
-if args.first == "type" {
-    // 공백, 문장부호는 단어 끝으로, 나머지는 영문자 키로 침. 실제 앱의 Session과 같은 경로를 탐
-    let session = Session(mode: modes.first!, detector: detector)
+/// 키 입력 문장을 입력칸처럼 흘려서 결과 글자와 끝난 모드를 돌려줌. 실제 앱의 Session과 같은 경로를 탐
+func typeThrough(_ text: String, mode: InputMode) -> (String, InputMode) {
+    // 공백, 문장부호는 단어 끝으로, 나머지는 영문자 키로 침
+    let session = Session(mode: mode, detector: detector)
     session.typingSwitch = typingSwitch
+    session.typingSwitchMinKeys = typingMinKeys
     var field = ""
-    for ch in args.dropFirst().joined(separator: " ") {
+    for ch in text {
         let input: KeyInput = " .,\n/-_".contains(ch) ? .boundary(String(ch)) : .letter(ch)
         let r = session.handle(input)
         if let e = r.edit {
@@ -145,7 +148,24 @@ if args.first == "type" {
             }
         }
     }
-    print("\(field)   [mode \(session.mode.rawValue)]")
+    return (field, session.mode)
+}
+
+if args.first == "type" {
+    let (field, mode) = typeThrough(args.dropFirst().joined(separator: " "), mode: modes.first!)
+    print("\(field)   [mode \(mode.rawValue)]")
+    exit(0)
+}
+
+if args.first == "batch" && args.count == 2 {
+    // 한 줄에 "모드<탭>키 입력 문장" 하나. 줄마다 "끝난 모드<탭>결과 글자"를 출력함 (scripts/eval_roundtrip.py가 씀)
+    let text = try String(contentsOf: URL(fileURLWithPath: args[1]), encoding: .utf8)
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) where !line.isEmpty {
+        let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, let mode = InputMode(rawValue: String(parts[0])) else { usage() }
+        let (field, end) = typeThrough(String(parts[1]), mode: mode)
+        print("\(end.rawValue)\t\(field)")
+    }
     exit(0)
 }
 
