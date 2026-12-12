@@ -15,6 +15,20 @@ final class KeyTap {
     var onToggleEnabled: () -> Void = {}
     /// 되돌리거나 고쳐서 기억할 단어가 바뀌었을 때
     var onLearn: () -> Void = {}
+    /// 화면 표시와 통계에 쓰는 일. 입력한 글자는 담지 않고 단어의 키 수만 담음
+    enum Feedback {
+        /// 단어 끝에서 자동으로 바꿈
+        case converted(keys: Int)
+        /// 단어를 치는 중에 바꿈 (단어가 끝나면 converted가 따로 옴)
+        case switchedEarly
+        /// 바뀐 단어를 한/영 키나 마지막 단어 고치기로 되돌림
+        case reverted(keys: Int)
+        /// 안 바뀐 단어를 마지막 단어 고치기로 직접 바꿈
+        case fixed
+        /// 한/영 키로 모드만 바꿈
+        case toggled
+    }
+    var onFeedback: (Feedback, InputMode) -> Void = { _, _ in }
     static let defaultOnOff = Shortcut(code: USKeyboard.space, flags: [.maskControl, .maskAlternate, .maskShift])
     static let defaultFix = Shortcut(code: USKeyboard.space, flags: [.maskAlternate, .maskShift])
     var onOffShortcut = KeyTap.defaultOnOff
@@ -68,6 +82,17 @@ final class KeyTap {
             return
         }
         let len = session.keys.count
+        let undoable = session.convertedKeyCount
+        defer {
+            if let undoable {
+                onFeedback(.reverted(keys: undoable), session.mode)
+            } else if let again = session.convertedKeyCount {
+                // 되돌린 직후 한/영 키를 또 눌러 다시 바꿈
+                onFeedback(.converted(keys: again), session.mode)
+            } else {
+                onFeedback(.toggled, session.mode)
+            }
+        }
         if let e = session.toggle() {
             output.apply(e)
             Diag.shared.log("toggle -> \(session.mode) edit delete=\(e.delete) insert=\(e.insert.count) wordLen=\(len)")
@@ -80,6 +105,16 @@ final class KeyTap {
 
     /// 마지막 단어 고치기 단축키
     func fixLast() {
+        let undoable = session.convertedKeyCount
+        defer {
+            if let undoable {
+                onFeedback(.reverted(keys: undoable), session.mode)
+            } else if session.convertedKeyCount != nil {
+                onFeedback(.fixed, session.mode)
+            } else if !session.keys.isEmpty {
+                onFeedback(.toggled, session.mode)
+            }
+        }
         if let e = session.fixLast() {
             output.apply(e)
             Diag.shared.log("fix last -> \(session.mode) edit delete=\(e.delete) insert=\(e.insert.count)")
@@ -205,6 +240,10 @@ final class KeyTap {
         let r = session.handle(input)
         if session.typingSwitchCount > switchesBefore {
             Diag.shared.log("typing switch at len=\(session.keys.count) -> \(session.mode)")
+            onFeedback(.switchedEarly, session.mode)
+        }
+        if case .boundary = input, before > 0, let n = session.convertedKeyCount {
+            onFeedback(.converted(keys: n), session.mode)
         }
         switch input {
         case .boundary(let text):
