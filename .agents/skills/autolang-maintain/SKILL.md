@@ -44,7 +44,7 @@ CI가 못 하는 것을 로컬에서 확인함. CI가 붙는 변경이면 `gh pr
 
 ## 4. models/detector.json이 없을 때
 
-`models/`는 gitignore 대상이고 로컬 학습 산출물임. 재학습하면 같은 모델이 나오지 않으므로(README 참고) 직전 릴리스의 모델을 꺼내 씀. 판정 모델을 바꾸는 변경이면 쓰지 말고 `scripts/train.py`로 학습해서 벤치마크로 확인함.
+`models/`는 gitignore 대상이고 로컬 학습 산출물임. 재학습하면 같은 모델이 나오지 않으므로(README 참고) 직전 릴리스의 모델을 꺼내 씀. 판정 모델을 바꾸는 변경이면 쓰지 말고 `scripts/train.py`로 학습해서 벤치마크로 확인함. 사전 규칙(목록, 상수)만 바꾼 변경이면 직전 릴리스 모델에 `scripts/rebuild_lexicon.py`로 사전만 다시 만들어 얹음. `train.py`는 Homebrew 데이터가 바뀌어 트리와 언어 모델까지 달라지기 때문임(0.1.8 모델이 이렇게 만들어짐).
 
 1. 받은 파일은 새 빈 디렉터리에 둠: `gh release download v<직전 버전> -p '*arm64.dmg' -D <새 임시 디렉터리>`
    - 2026-12-12에 저장소를 커밋 1개로 새로 시작해서 v0.1.6 이전 릴리스는 비공개 보관 저장소에만 있음: `-R zereight/autolang-switch-history`

@@ -29,7 +29,7 @@
 Swift 패키지 `AutolangCore`가 엔진, 언어 모델, 특징, 트리를 Python과 같은 계산으로 옮겼음. 학습은 Python이 하고, Swift는 `models/detector.json`을 읽기만 함.
 
 ```
-python3 scripts/export_golden.py                      # models/golden.json (Python 판정 37,758건)
+python3 scripts/export_golden.py                      # models/golden.json (Python 판정 47,766건)
 cd mac && xcrun swift build -c release
 .build/release/autolang --model ../models/detector.json verify ../models/golden.json
 .build/release/autolang --model ../models/detector.json --mode ko zz typesafe
@@ -302,6 +302,7 @@ cd ios && xcodegen generate && open Autolang.xcodeproj      # 앱과 키보드 �
 ```
 ./scripts/fetch_data.sh          # 단어 빈도 목록과 NSMC 다운로드, NSMC 어절 목록 생성 (data/, git 제외)
 python3 scripts/train.py --quiet # models/detector.json 생성 (git 제외)
+python3 scripts/rebuild_lexicon.py models/detector.json models/detector-new.json  # 트리·언어 모델은 두고 사전만 지금 코드로 다시 만듦
 python3 scripts/demo.py --mode ko zz typesafe
 python3 scripts/eval_mixed.py    # 사전 규칙 평가
 python3 -m unittest discover -s tests -t .
