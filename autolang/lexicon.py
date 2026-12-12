@@ -104,6 +104,7 @@ FREE_TAIL_P_KO_MIN = 0.97
 FREE_STEM_MAX_STARTS = 20
 FREE_STEM_MAX_KEYS = 12
 # 한글 모드로 쳤을 때 영어로 되돌릴 흔한 개발 약어와 도구 이름 (소문자). 영어 사전에 더하고, 한글로 읽은 것이 흔한 한국어 단어가 아니면 한글 모드 짧은 영어 단어 목록에도 더함.
+# zod(캥), zig(컇)는 읽기가 온전한 음절이지만 한국어 말뭉치에 한 번도 안 나오고, 영어 자막에서는 드물어(423, 446번) 짧은 영어 단어 기준(1000번)에 못 미쳐서 여기 적음.
 # 숫자가 든 것(k8s, ec2, s3)은 english_alnum이 따로 맡음. 목록에 없는 약어는 결정 트리와 사전 규칙에 맡김
 DEV_ABBR = tuple(sorted(set("""
     js ts py rb rs cs cpp php sql nosql css scss sass html xml json yaml toml csv tsv md mdx jsx tsx vue svelte astro wasm
@@ -116,6 +117,7 @@ DEV_ABBR = tuple(sorted(set("""
     pr mr ci qa ux ui wip lgtm tbh imo fyi asap eta btw faq todo fixme
     cpu gpu ram rom ssd hdd usb os ios mac pc tv ar vr xr ai ml llm gpt nlp ocr rag mcp
     crud dto dao mvc mvvm oop fifo lifo lts jvm jdk jre elk etl saas paas iaas
+    zod zig
 """.split())))
 # 이 키의 한글 읽기가 한국어 말뭉치에서 이 횟수 이상 나오면 실제 한국어 단어로 보고 소문자로 친 것은 영어로 되돌리지 않음 (운=dns 180, 신=tls 296, 눈=sns 918, 단=eks 773,
 # 약=dir 709, 해=go 13,611). 500으로 두면 신(tls)을 쓰려던 문장 72개가 틀어졌음 (scripts/eval_roundtrip.py). 대문자로 친 것(DNS, TLS)은 이 검사를 하지 않음

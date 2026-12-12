@@ -49,8 +49,11 @@ PUNCT = [".", ","]
 WEIGHTS = {"ko": 40, "en": 14, "dev": 8, "en_josa": 9, "en_glued": 8, "en_digit": 5, "ko_short": 10, "chat": 6}
 
 
-def build_model(out: Path):
-    """배포 모델의 트리와 언어 모델은 그대로 두고, 사전만 단어의 80%로 만든 것으로 바꾼 임시 모델을 씀."""
+def build_model(out: Path, full_lexicon: bool = False):
+    """배포 모델의 트리와 언어 모델은 그대로 두고, 사전만 단어의 80%로 만든 것으로 바꾼 임시 모델을 씀.
+
+    full_lexicon이면 사전도 배포 모델 것을 그대로 씀: 보류된 20%에 든 흔한 짧은 말(애, 미, 쇼)이
+    영어(do, al, ty)로 읽히는 것은 배포판에서는 안 생기는 일이라, 두 수치를 나란히 보기 위함."""
     model = ROOT / "models/detector.json"
     payload = json.loads(model.read_text(encoding="utf-8"))
     ko_all = train.load_ko_words(train.ROOT / "data/ko/ko_50k.txt", [train.ROOT / "data/ko/nsmc_words.txt"])
@@ -63,7 +66,10 @@ def build_model(out: Path):
         en_counts=train.load_counts_file(train.ROOT / "data/en/en_50k.txt", train.EN_WORD),
         chat_counts=train.load_counts_file(train.ROOT / "data/ko/nsmc_words.txt", train.KO_TOKEN),
     )
-    payload["lexicon"] = lex.to_dict()
+    if full_lexicon:
+        lex = Lexicon.from_dict(payload["lexicon"])
+    else:
+        payload["lexicon"] = lex.to_dict()
     out.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return lex, ko_te, en_te, en_lm + en_tr
 
@@ -102,13 +108,14 @@ def main() -> None:
     ap.add_argument("--min-ko-count", type=int, default=20, help="한국어 단어는 말뭉치에서 이 횟수 이상 나온 것만 씀 (드문 단어는 영어와 겹쳐 구분이 안 됨)")
     ap.add_argument("--min-en-count", type=int, default=50, help="영어 단어도 마찬가지 (자막 잡음 단어 sby, sqtop을 거름)")
     ap.add_argument("--dump", type=Path, help="틀린 문장을 JSON 줄로 저장함 (두 모델의 결과를 비교하는 용도)")
+    ap.add_argument("--full-lexicon", action="store_true", help="사전을 80%로 줄이지 않고 배포 모델 것을 그대로 씀 (단어 풀은 같음)")
     ap.add_argument("--binary", type=Path, default=ROOT / "mac/.build/release/autolang")
     args = ap.parse_args()
     if not args.binary.exists():
         sys.exit(f"{args.binary} 없음: cd mac && xcrun swift build -c release")
 
     tmp = Path(tempfile.mkdtemp(prefix="roundtrip-"))
-    lex, ko_te, en_te, en_known = build_model(tmp / "model.json")
+    lex, ko_te, en_te, en_known = build_model(tmp / "model.json", args.full_lexicon)
     rng = random.Random(args.seed)
     ko_counts = train.load_counts_file(train.ROOT / "data/ko/ko_50k.txt", train.KO_WORD)
     en_counts = train.load_counts_file(train.ROOT / "data/en/en_50k.txt", train.EN_WORD)
@@ -197,7 +204,7 @@ def main() -> None:
                 if text != want:
                     f.write(json.dumps({"mode": mode, "keys": " ".join(t[2] for t in toks), "kinds": [t[0] for t in toks], "want": want, "got": text}, ensure_ascii=False) + "\n")
     n = sum(tot.values())
-    print(f"문장 {args.sentences}개 x 시작 모드 2개 = {n}건, 사전은 80%만 (보류 단어)")
+    print(f"문장 {args.sentences}개 x 시작 모드 2개 = {n}건, 사전은 {'배포 모델 그대로' if args.full_lexicon else '80%만 (보류 단어)'}")
     print(f"문장 단위 성공: 영문 시작 {ok['en'] / tot['en']:.3f}, 한글 시작 {ok['ko'] / tot['ko']:.3f}, 토큰 수가 달라진 문장 {count_mismatch}건")
     print("\n== 토큰 종류별: 문장에서 처음 틀린 곳이 이 종류인 비율 (그 종류가 나온 횟수 대비)")
     for kind in sorted(WEIGHTS, key=lambda k: -first_fail[k] / max(tok_tot[k], 1)):

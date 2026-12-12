@@ -517,6 +517,12 @@ class DevAbbrTest(unittest.TestCase):
             self.assertIn(k, self.lex.english)
         self.assertEqual(self.lex.dev_abbr, frozenset(DEV_ABBR))
 
+    def test_tool_names_read_as_a_whole_syllable_absent_from_korean(self):
+        # zod=캥, zig=컇: 온전한 음절이지만 한국어 말뭉치에 없음. 한글 모드에서만 영어로 되돌림
+        for k in ("zod", "zig"):
+            self.assertTrue(self.lex.short_english(k, "ko"), k)
+            self.assertFalse(self.lex.short_english(k, "en"), k)
+
     def test_three_key_reading_with_only_consonants_is_restored(self):
         # css=ㅊㄴㄴ, aws=ㅁㅈㄴ: 채팅 약어(2키 ㅅㄱ)와 달리 3키부터 영어 단어로 봄
         self.assertEqual(CONSONANT_ONLY_MIN_LEN, 3)
