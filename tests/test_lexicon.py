@@ -259,6 +259,22 @@ class ShortKoreanTest(unittest.TestCase):
         self.assertNotIn("rksk", self.lex.short_ko)  # 가나(4키): 30회 미만
         self.assertNotIn("work", self.lex.short_ko)  # 재가: 영어 work가 훨씬 흔함
 
+    def test_chat_jamo_common_in_korean_and_rare_in_english(self):
+        en_counts = {"the": 10_000_000, "zz": 3, "dd": 50_000, "bb": 20}
+        chat_counts = {"영화": 20_000, "ㅋㅋ": 2700, "ㅋㅋㅋ": 1500, "ㅇㅇ": 130, "ㅠㅠ": 29, "ㅋ": 1300, "ㅉㅉㅉ": 96, "ㅈㄴ": 41, "ㄹㅇ": 41}
+        lex = Lexicon.build(ENGLISH, KOREAN, ko_counts={"오": 5000}, en_counts=en_counts, chat_counts=chat_counts)
+        self.assertTrue(lex.short_korean("zz", "en"))  # ㅋㅋ
+        self.assertTrue(lex.short_korean("zzz", "en"))  # ㅋㅋㅋ
+        self.assertFalse(lex.short_korean("zz", "ko"))  # 한글 모드에서는 이미 ㅋㅋ로 보임
+        self.assertFalse(lex.short_korean("ZZ", "en"))  # 대문자로 친 것은 그대로
+        self.assertNotIn("dd", lex.short_ko)  # ㅇㅇ: 영어 dd가 흔함
+        self.assertNotIn("bb", lex.short_ko)  # ㅠㅠ: 횟수가 모자람
+        self.assertNotIn("z", lex.short_ko)  # ㅋ: 키 하나는 바꾸지 않음
+        self.assertNotIn("WWW", lex.short_ko)  # ㅉㅉㅉ: Shift가 든 키는 뺌
+        self.assertNotIn("ws", lex.short_ko)  # ㅈㄴ: 개발 약어 ws
+        self.assertNotIn("fd", lex.short_ko)  # ㄹㅇ: file descriptor
+        self.assertEqual(Lexicon.build(ENGLISH, KOREAN, ko_counts={"오": 5000}, en_counts=en_counts).short_ko & {"zz", "zzz"}, frozenset())
+
     def test_shift_held_keys_are_found_by_their_released_form(self):
         self.assertTrue(self.lex.short_korean("soRJ", "en"))
         self.assertTrue(self.lex.short_korean("soRj", "en"))

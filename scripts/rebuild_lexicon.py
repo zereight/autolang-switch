@@ -37,6 +37,7 @@ def main() -> None:
         en_words, ko_words,
         ko_counts=train.load_counts_file(ko, train.KO_WORD),
         en_counts=train.load_counts_file(ROOT / "data/en/en_50k.txt", train.EN_WORD),
+        chat_counts=train.load_counts_file(ROOT / "data/ko/nsmc_words.txt", train.KO_TOKEN),
     )
     det.save(args.out)
     print(f"saved {args.out}: english={len(det.lexicon.english)} short_en={len(det.lexicon.short_en)}"

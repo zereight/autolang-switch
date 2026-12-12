@@ -61,6 +61,7 @@ def build_model(out: Path):
         en_lm + en_tr, ko_lm + ko_tr,
         ko_counts=train.load_counts_file(train.ROOT / "data/ko/ko_50k.txt", train.KO_WORD),
         en_counts=train.load_counts_file(train.ROOT / "data/en/en_50k.txt", train.EN_WORD),
+        chat_counts=train.load_counts_file(train.ROOT / "data/ko/nsmc_words.txt", train.KO_TOKEN),
     )
     payload["lexicon"] = lex.to_dict()
     out.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
