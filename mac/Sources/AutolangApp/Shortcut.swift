@@ -29,6 +29,7 @@ struct Shortcut: Equatable {
             default:
                 if let c = Self.namedKeys[part] { code = c }
                 else if part.count == 1, let c = USKeyboard.letters[Character(part)] { code = c }
+                else if part.hasPrefix("#"), let c = UInt16(part.dropFirst()) { code = c }
                 else { return nil }
             }
         }
@@ -39,6 +40,19 @@ struct Shortcut: Equatable {
     func matches(_ event: CGEvent) -> Bool {
         UInt16(event.getIntegerValueField(.keyboardEventKeycode)) == code
             && event.flags.intersection(Self.modifierMask) == flags
+    }
+
+    /// 설정에 저장하는 글. `init(_:)`로 다시 읽을 수 있음. 이름 없는 키는 키 코드로 적음 (`#122`)
+    var text: String {
+        var parts: [String] = []
+        if flags.contains(.maskControl) { parts.append("ctrl") }
+        if flags.contains(.maskAlternate) { parts.append("opt") }
+        if flags.contains(.maskShift) { parts.append("shift") }
+        if flags.contains(.maskCommand) { parts.append("cmd") }
+        if let name = Self.namedKeys.first(where: { $0.value == code })?.key { parts.append(name) }
+        else if let letter = USKeyboard.codeToLetter[code] { parts.append(String(letter)) }
+        else { parts.append("#\(code)") }
+        return parts.joined(separator: "+")
     }
 
     var display: String {
