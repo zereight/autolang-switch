@@ -17,6 +17,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var wasActive = false
     var permissionTimer: Timer?
     lazy var settings = Settings(app: self)
+    let indicator = Indicator()
+    static let statsKey = "stats"
+    lazy var stats = UsageStats(dictionary: defaults.dictionary(forKey: Self.statsKey) ?? [:])
+    private var statsSave: DispatchWorkItem?
+    private let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    var today: String { dayFormatter.string(from: Date()) }
     static let onOffKey = "shortcut.onOff"
     static let fixLastKey = "shortcut.fixLast"
     lazy var onboarding = Onboarding(
@@ -55,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.saveLearned()
             self?.refresh()
         }
+        tap.onFeedback = { [weak self] feedback, mode in self?.handle(feedback, mode: mode) }
         self.tap = tap
 
         sources.isActive = { [weak self] in self?.isActive ?? false }
@@ -86,6 +99,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // `open Autolang.app --args -showSettings YES` 로 설정 창을 바로 엶 (화면 확인용)
         if defaults.bool(forKey: "showSettings") { settings.show() }
+        // `-showIndicator YES`: 바뀔 때 뜨는 표시를 20초 동안 띄움 (화면 확인용)
+        if defaults.bool(forKey: "showIndicator") { indicator.show(.converted(keys: 0), mode: .ko, stay: 20) }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        statsSave?.perform()
+    }
+
+    /// 바뀜·되돌림·고침을 통계에 세고 커서 근처에 표시함. 이벤트 탭 안에서 불리므로 저장은 모아서 함
+    func handle(_ feedback: KeyTap.Feedback, mode: InputMode) {
+        switch feedback {
+        case .converted(let keys): stats.recordConversion(wordKeys: keys, today: today)
+        case .reverted(let keys): stats.recordRevert(wordKeys: keys, today: today)
+        case .fixed: stats.recordFix(today: today)
+        case .switchedEarly, .toggled: break
+        }
+        indicator.show(feedback, mode: mode)
+        switch feedback {
+        case .switchedEarly, .toggled: return
+        default: break
+        }
+        statsSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            defaults.set(stats.dictionary, forKey: Self.statsKey)
+            statsSave = nil
+            refresh()
+        }
+        statsSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    /// 메뉴와 설정 창에 보이는 통계 한 줄. 아직 센 것이 없으면 nil
+    var statsSummary: String? {
+        guard stats.converted > 0 else { return nil }
+        return "오늘 \(stats.dayConverted(today: today))번 · 지금까지 \(stats.converted.formatted())번 고쳐 줌 (\(stats.savedTimeText) 절약)"
+    }
+
+    func resetStats() {
+        statsSave?.cancel()
+        statsSave = nil
+        stats = UsageStats()
+        defaults.removeObject(forKey: Self.statsKey)
+        refresh()
+    }
+
+    @objc func toggleIndicator() {
+        indicator.setEnabled(!indicator.enabled)
+        refresh()
     }
 
     func loadDetector() -> Detector? {
@@ -187,6 +249,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else {
                 menu.addItem(item("\(name)에서 끄기", #selector(toggleApp)))
             }
+        }
+        if let summary = statsSummary {
+            menu.addItem(NSMenuItem(title: summary, action: nil, keyEquivalent: ""))
         }
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "마지막 단어 고치기  \(tap.fixShortcut.display)", action: nil, keyEquivalent: ""))

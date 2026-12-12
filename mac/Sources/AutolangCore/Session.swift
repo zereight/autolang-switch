@@ -94,6 +94,8 @@ public final class Session {
         var reversed: Undo { Undo(key: key, mode: backMode, delete: insert.count, insert: back, back: insert, backMode: mode) }
     }
     private var undo: Undo?
+    /// 방금 끝난 단어가 바뀐 채로 있으면 그 단어의 키 수 (통계, 화면 표시용). 다음 글자를 치거나 되돌리면 nil
+    public var convertedKeyCount: Int? { undo.flatMap { Self.splitKey($0.key)?.keys.count } }
     /// 한/영 키로 방금 되돌린 단어. 바로 한/영 키를 한 번 더 누르면 다시 바꿈. 다음 키를 치면 사라짐
     private var redo: (undo: Undo, convert: InputMode?)?
     /// 단어를 치는 중에 마지막 단어 고치기로 언어를 정했는지 (단어 끝에서 기억함)
