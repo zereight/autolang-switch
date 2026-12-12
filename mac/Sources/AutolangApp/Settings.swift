@@ -223,7 +223,7 @@ final class Settings: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTable
             row([button("앱 추가…", #selector(addApp)), button("기본 설정으로 되돌리기", #selector(removeApps))]),
         ])
         let wordsPage = page([
-            label("되돌리거나 직접 고쳐서 기억한 단어예요. 잊으면 다시 자동으로 판정해요.", dim: true, size: 12),
+            label("기억한 단어예요. 바뀐 단어를 한/영 키로 3번 되돌리거나 마지막 단어 고치기를 한 번 쓰면 기억해요. 잊으면 다시 자동으로 판정해요.", dim: true, size: 12),
             table(wordsTable, columns: [("typed", "친 글자", 230), ("result", "이렇게 씀", 230)]),
             row([button("선택한 단어 잊기", #selector(forgetSelected)), button("모두 잊기", #selector(forgetAll)), wordsCount]),
         ])
