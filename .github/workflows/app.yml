@@ -47,14 +47,13 @@ jobs:
           got=$(shasum -a 256 models/detector.json | cut -c1-12)
           echo "model from $tag: $got (release notes: ${want:-none})"
           [ "$got" = "$want" ]
-      - name: build Autolang.app (universal)
+      - name: build Autolang.app (arm64)
         working-directory: mac
         run: |
           set -euo pipefail
-          UNIVERSAL=1 ./scripts/build_app.sh
+          ./scripts/build_app.sh
           codesign --verify --deep --strict build/Autolang.app
-          archs=$(lipo -archs build/Autolang.app/Contents/MacOS/Autolang)
-          [[ "$archs" == *arm64* && "$archs" == *x86_64* ]]
+          [ "$(lipo -archs build/Autolang.app/Contents/MacOS/Autolang)" = arm64 ]
           /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/Autolang.app/Contents/Info.plist
           ditto -c -k --keepParent build/Autolang.app ../Autolang-app.zip
       - uses: actions/upload-artifact@v4
@@ -79,7 +78,10 @@ jobs:
           d=$(mktemp -d)
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" -D "$d"
           (cd "$d" && shasum -a 256 -c SHA256SUMS.txt)
-          for arch in arm64 x86_64; do
+          # 0.1.7까지는 x86_64 dmg도 올렸음. 그 뒤로는 arm64 하나만 올림
+          archs=(arm64)
+          [ -f "$d/Autolang-$version-x86_64.dmg" ] && archs+=(x86_64)
+          for arch in "${archs[@]}"; do
             dmg="$d/Autolang-$version-$arch.dmg"
             hdiutil verify -quiet "$dmg"
             hdiutil attach -quiet "$dmg" -mountpoint "$d/mnt" -nobrowse -readonly

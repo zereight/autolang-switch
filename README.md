@@ -41,14 +41,14 @@ xcrun swift test -c release
 ```
 SIGN_IDENTITY="Apple Development: ..." ./scripts/build_app.sh   # mac/build/Autolang.app, 네트워크 심볼 검사 포함
 ```
-- 설치만 하려면 GitHub Releases에서 내 Mac에 맞는 dmg(`Autolang-<버전>-arm64.dmg`는 Apple Silicon, `-x86_64.dmg`는 Intel)를 받아 열고
-  `Autolang.app`을 `Applications`로 끌어다 놓으면 됨 (macOS 13 이상).
+- 설치만 하려면 GitHub Releases에서 `Autolang-<버전>-arm64.dmg`를 받아 열고
+  `Autolang.app`을 `Applications`로 끌어다 놓으면 됨 (macOS 13 이상, Apple 칩 Mac 전용. Intel Mac은 0.1.7까지만 dmg가 있음).
   Apple 서명과 공증이 없는 빌드라서 처음 열 때 막히면 `xattr -dr com.apple.quarantine /Applications/Autolang.app`을 실행함
 - 아이콘은 `swift mac/scripts/make_icon.swift`로 다시 그림 (`mac/Resources/AppIcon.icns`, `assets/logo.png`). 메뉴바 항목은 아이콘이 아니라 `가`/`A` 글자임.
   `autolang-bench`가 그 제목을 읽어서 모드를 알아내므로 바꾸면 안 됨
-- 배포 빌드: `mac/scripts/release.sh`가 universal로 한 번 빌드한 뒤 `lipo -thin`으로 나눠 아키텍처별 dmg(`mac/dist/Autolang-<버전>-arm64.dmg`, `-x86_64.dmg`)를 만들고
+- 배포 빌드: `mac/scripts/release.sh`가 arm64로 빌드해 dmg(`mac/dist/Autolang-<버전>-arm64.dmg`)를 만들고
   `SHA256SUMS.txt`와 릴리스 노트도 만듦. dmg에는 `Autolang.app`, `Applications` 바로가기, 볼륨 아이콘(로고)이 들어가고, 만든 뒤 읽기 전용으로 열어 내용(예상한 파일만 있는지,
-  실행 파일이 그 아키텍처 하나인지, 서명이 유효한지, `._*` 찌꺼기 파일이 없는지)을 검사함.
+  실행 파일이 arm64 하나인지, 서명이 유효한지, `._*` 찌꺼기 파일이 없는지)을 검사함.
   `PUBLISH=1`을 붙이면 `v<버전>` GitHub Release로 올림 (`DRAFT=1`이면 초안, `REPLACE_DRAFT=1`이면 같은 버전의 초안을 지우고 다시 만듦). 버전은 `mac/Resources/Info.plist`에서 올림.
   모델은 로컬에서 학습하고 벤치마크로 확인한 것을 그대로 넣음. Homebrew API가 매일 바뀌어서 CI에서 새로 학습하면 같은 모델이 나오지 않기 때문임
 - 입력 소스를 ABC로 고정하고, 한글 모드에서는 앱이 조합한 글자를 씀
