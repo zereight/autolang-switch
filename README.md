@@ -2,7 +2,46 @@
 
 # autolang-switch
 
-한영 전환 없이 입력해도 알맞은 언어로 바꿔 주는 도구의 실험용 저장소임.
+한/영 키를 누르지 않고 쳐도 단어마다 알맞은 언어로 바꿔 주는 macOS 메뉴바 앱 `Autolang`과 그 판정 모델의 저장소임.
+앱은 네트워크를 쓰지 않고, 입력한 글자를 저장하거나 밖으로 보내지 않음.
+
+| 친 키 | 나오는 글자 |
+|---|---|
+| `dkssudgktpdy ` (영문 모드) | `안녕하세요 ` |
+| `hello ` (한글 모드, 원래는 `ㅗ디ㅣㅐ`로 남던 것) | `hello ` |
+| `gksrmf typesafe ` | `한글 typesafe ` |
+| `lowrk ` | `low가 ` |
+| `zz ` | `ㅋㅋ ` |
+
+## 설치
+- macOS 13 이상, Apple 칩 Mac 전용임 (Intel Mac은 0.1.7까지만 dmg가 있음)
+- [최신 릴리스](https://github.com/zereight/autolang-switch/releases/latest)에서 `Autolang-<버전>-arm64.dmg`를 받아 열고 `Autolang.app`을 `Applications`로 끌어다 놓음.
+  같이 올라온 `SHA256SUMS.txt`로 `shasum -a 256 -c SHA256SUMS.txt`를 돌리면 받은 파일을 확인할 수 있음
+- Apple 서명과 공증이 없는 빌드라서 처음 열 때 막히면 `xattr -dr com.apple.quarantine /Applications/Autolang.app`을 실행함
+- 처음 실행하면 안내 창이 손쉬운 사용 권한, ABC 자판, 써 보기 칸 순서로 안내함. 메뉴의 "시작 안내 보기…"로 다시 열 수 있음
+- 다른 한영 자동 전환 앱과 같이 켜면 안 됨
+- 업그레이드: 앱을 덮어쓴 뒤 권한이 어긋나서 동작하지 않으면 시스템 설정의 손쉬운 사용에서 Autolang을 지우고 다시 추가하거나,
+  `tccutil reset Accessibility com.zereight.autolang`을 실행하고 다시 허용함
+- 버전마다 달라진 것은 `mac/release-notes/<버전>.md`와 릴리스 페이지에 있음
+
+## 쓰는 법
+메뉴바의 `가`/`A`가 지금 모드임. 평소처럼 치면 단어 끝(스페이스, 엔터, 탭, `.,?!;:`)에서 판정해서 반대 언어가 맞으면 지우고 다시 씀.
+
+| 하고 싶은 것 | 방법 |
+|---|---|
+| 방금 바뀐 단어를 되돌리기 | 바뀐 직후 한/영 키. 같은 단어를 3번 되돌리면 기억해서 다시 바꾸지 않음 |
+| 안 바뀌고 끝난 단어를 반대 언어로 바꾸기 | 마지막 단어 고치기 `⌥⇧Space`. 바로 기억함 |
+| 잠깐 끄기와 켜기 | `⌃⌥⇧Space` 또는 메뉴 |
+| 특정 앱에서 끄거나 켜기 | 메뉴 또는 설정 창의 앱 목록 |
+| 단축키 바꾸기, 기억한 단어 잊기, 커서 근처 표시 끄기, 통계 지우기 | 메뉴의 "설정…" |
+| 새 버전 받기 | 메뉴의 "새 버전 받기…"가 릴리스 페이지를 엶 (앱이 스스로 확인하지는 않음) |
+
+- 보안 입력이 켜졌거나 비밀번호 칸이면 건드리지 않음
+- 그림, 사진, 영상, 음악, 게임, 원격 접속, 가상 머신 앱에서는 기본으로 꺼져 있고 메뉴에서 앱마다 켤 수 있음
+- 이 Mac에 저장하는 것은 설정, 기억한 단어, 사용 횟수뿐임. 진단 기록은 켰을 때만 남고 입력한 글자와 키 코드는 들어가지 않음
+- 잘 안 되는 입력은 아래 "알려진 한계"와 릴리스 노트에 적어 둠. 자세한 동작은 아래 "메뉴바 앱 `Autolang.app`"에 있음
+
+아래부터는 개발 기록임 (구성, 빌드, 평가, 실험).
 
 ## 구성
 - `autolang/engine.py`: 두벌식 영타 <-> 한글 변환 엔진
@@ -29,7 +68,7 @@
 Swift 패키지 `AutolangCore`가 엔진, 언어 모델, 특징, 트리를 Python과 같은 계산으로 옮겼음. 학습은 Python이 하고, Swift는 `models/detector.json`을 읽기만 함.
 
 ```
-python3 scripts/export_golden.py                      # models/golden.json (Python 판정 47,766건)
+python3 scripts/export_golden.py                      # models/golden.json (Python 판정 47,836건)
 cd mac && xcrun swift build -c release
 .build/release/autolang --model ../models/detector.json verify ../models/golden.json
 .build/release/autolang --model ../models/detector.json --mode ko zz typesafe
@@ -101,7 +140,7 @@ SIGN_IDENTITY="Apple Development: ..." ./scripts/build_app.sh   # mac/build/Auto
 - 한글 모드로 친 영어 + 숫자도 영어로 되돌림: `e2e`=ㄷ2ㄷ, `k8s`=ㅏ8ㄴ, `i18n`, `a11y`, `web3`, `mp3`, `h264`. 숫자를 단어 중간에서는 단어의 일부로 이어 붙여 한 단어로 판정하고,
   숫자로 나눈 조각이 모두 한글로 읽으면 낱자모가 남는 모양일 때만 바꿈 (`gks2`=한2, `zz2`=ㅋㅋ2, `abc123`=뮻123은 그대로). 단어 첫머리의 숫자(`2024`, `3rkso`)는 예전처럼 단어를 끊음
 - 보안 입력이 켜졌거나 비밀번호 칸이면 건드리지 않음. 메뉴에서 앱별로 끌 수 있음
-- `scripts/check_no_network.sh`: 실행 파일이 가져다 쓰는 심볼 중 네트워크 API가 없는지 확인함 (288개 중 0개)
+- `mac/scripts/check_no_network.sh <실행 파일>`: 실행 파일이 가져다 쓰는 심볼 중 네트워크 API가 없는지 확인함 (0.1.9 빌드 511개 중 0개). `build_app.sh`와 `release.sh`가 빌드할 때마다 돌림
 - 메뉴의 "진단 기록 켜기": `~/Library/Logs/Autolang/diag.log`에 이벤트 종류와 판정 수치(단어 길이, 모드, P(KO), 끝난 키 종류,
   단어 중간 초기화 사유, 탭 시간 초과, 입력 소스 변경, 느린 비밀번호 칸 확인)만 남김. 입력한 글자와 키 코드는 남기지 않음
 - `autolang --model ../models/detector.json --mode ko type "lowfh gowntpdy "`: 키를 실제 앱의 Session과 같은 경로로 흘려서 결과 글자를 보여 줌 (개발용)
@@ -325,10 +364,11 @@ python3 -m unittest discover -s tests -t .
 ```
 
 ## 판정 방식
-예외 규칙 없이 결정 트리 하나가 판정함. 입력은 키 입력과 그 키를 칠 때의 입력 모드(`en`/`ko`)임.
+결정 트리 하나가 판정함. 입력은 키 입력과 그 키를 칠 때의 입력 모드(`en`/`ko`)임.
 트리는 사용자가 한국어를 의도했을 확률 P(KO)를 냄. 반대 모드일 확률이 0.8 이상이면 바꾸고, 아니면 현재 모드를 유지함.
+앱에서는 사전 규칙(아래 "실험: 사전 규칙")이 트리보다 먼저 적용되고, 아래 예시는 트리만의 판정임.
 
-- 영문 모드에서 `zz`: 영어 쪽 근거가 약하지 않으므로 그대로 `zz`
+- 영문 모드에서 `zz`: P(KO) 0.318로 영어 쪽 근거가 약하지 않으므로 트리는 그대로 `zz` (0.1.9부터는 사전 규칙이 `ㅋㅋ`로 바꿈)
 - 한글 모드에서 `ㅋㅋ`: 영어 쪽 확률이 0.8에 못 미치므로 그대로 `ㅋㅋ`
 - 영문 모드에서 `dkssud`: P(KO) 0.999이므로 `안녕`으로 바꿈
 - 한글 모드에서 `쇼ㅔㄷㄴㅁㄹㄷ`: P(KO) 0.018이므로 `typesafe`로 바꿈
@@ -381,7 +421,7 @@ python3 -m unittest discover -s tests -t .
 - 영문 모드에서 친 음절+자모 어절(`재밌어요ㅋㅋ` 등)은 약 25%만 한글로 바꿈
 - 한글 모드의 `kubectl`, `async`는 영어로 바꾸지 못함 (P(KO) 0.61)
 - 한글 모드의 임의 문자열 중 약 3~6%를 영어로 바꿈
-- 단어 단위 판정만 함. 문맥(앞 단어의 언어)은 아직 쓰지 않음
+- 단어 단위 판정만 함. 문맥(앞 단어의 언어)은 영어 단어 뒤에 떨어져 온 `eh`, `fh`, `Eh`에서만 씀
 - 영어 사전(57,239개)에 없는 단어 중 `영어 단어 + 조사 키` 모양인 것을 나눔 (`cargo`가 사전에 없으면 `car해`). 사전에 없는 영어 단어의 0.23%,
   사용 빈도로 가중하면 0.04%
 - 영어 단어가 한글 모드에서 온전한 한글로 읽히면 트리에 맡김: `go`=해, `to`=새, 4~5글자는 57.5%만 영어로 바꿈 (`gitdl`=햣이 같은 것)
