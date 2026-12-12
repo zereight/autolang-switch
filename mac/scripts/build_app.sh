@@ -8,13 +8,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 model=../models/detector.json
 [ -f "$model" ] || { echo "missing $model: run scripts/train.py first" >&2; exit 1; }
-if [ "${UNIVERSAL:-}" = 1 ]; then
-    xcrun swift build -c release --arch arm64 --arch x86_64 --product AutolangApp
-    bin=.build/apple/Products/Release/AutolangApp
-else
-    xcrun swift build -c release --product AutolangApp
-    bin=.build/release/AutolangApp
-fi
+# 결과 폴더는 Xcode 버전마다 다름 (.build/apple/Products/Release, .build/out/Products/Release 등): SwiftPM에게 물어봄
+args=(-c release --product AutolangApp)
+[ "${UNIVERSAL:-}" = 1 ] && args+=(--arch arm64 --arch x86_64)
+xcrun swift build "${args[@]}"
+bin=$(xcrun swift build "${args[@]}" --show-bin-path)/AutolangApp
 app=build/Autolang.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
