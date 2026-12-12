@@ -122,7 +122,7 @@ for arch in "${archs[@]}"; do
     # 만든 dmg를 읽기 전용으로 열어서 내용 검사: 예상한 파일만 있고, 실행 파일이 이 아키텍처 하나이고, 서명이 유효함
     hdiutil verify -quiet "$dmg"
     hdiutil attach -quiet "$dmg" -mountpoint "$mnt" -nobrowse -noautoopen -readonly
-    listing=$(ls -A "$mnt" | sort | tr '\n' ' ')
+    listing=$(ls -A "$mnt" | LC_ALL=C sort | tr '\n' ' ')
     [ "$listing" = ".VolumeIcon.icns .fseventsd Applications Autolang.app " ] || { echo "$dmg 내용이 예상과 다름: $listing" >&2; exit 1; }
     [ "$(ls -A "$mnt/.fseventsd" | tr '\n' ' ')" = "no_log " ] || { echo "$dmg의 .fseventsd에 기록이 남아 있음" >&2; exit 1; }
     [ "$(lipo -archs "$mnt/Autolang.app/Contents/MacOS/Autolang")" = "$arch" ] || { echo "$dmg의 실행 파일이 $arch가 아님" >&2; exit 1; }
