@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var foreignSource = false
     var wasActive = false
     var permissionTimer: Timer?
+    lazy var settings = Settings(app: self)
+    static let onOffKey = "shortcut.onOff"
+    static let fixLastKey = "shortcut.fixLast"
     lazy var onboarding = Onboarding(
         status: { [unowned self] in
             .init(trusted: tap?.isRunning ?? false, hasLatin: sources.hasLatin, loginItem: loginItemEnabled)
@@ -44,8 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 치는 중 바꾸기: 처음에는 켬. 모델에 앞부분 트리가 없으면 켜도 동작하지 않음
         session.typingSwitch = defaults.object(forKey: "typingSwitch") as? Bool ?? true
         let tap = KeyTap(session: session)
-        if let s = defaults.string(forKey: "shortcut.onOff").flatMap(Shortcut.init) { tap.onOffShortcut = s }
-        if let s = defaults.string(forKey: "shortcut.fixLast").flatMap(Shortcut.init) { tap.fixShortcut = s }
+        if let s = defaults.string(forKey: Self.onOffKey).flatMap(Shortcut.init) { tap.onOffShortcut = s }
+        if let s = defaults.string(forKey: Self.fixLastKey).flatMap(Shortcut.init) { tap.fixShortcut = s }
         tap.onModeChange = { [weak self] _ in self?.refresh() }
         tap.onToggleEnabled = { [weak self] in self?.toggleEnabled() }
         tap.onLearn = { [weak self] in
@@ -81,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onboarding.show()
             }
         }
+        // `open Autolang.app --args -showSettings YES` 로 설정 창을 바로 엶 (화면 확인용)
+        if defaults.bool(forKey: "showSettings") { settings.show() }
     }
 
     func loadDetector() -> Detector? {
@@ -206,11 +211,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(NSMenuItem(title: "진단 기록에는 입력한 글자가 남지 않아요", action: nil, keyEquivalent: ""))
         }
         menu.addItem(.separator())
+        let settingsItem = item("설정…", #selector(showSettings))
+        settingsItem.keyEquivalent = ","
+        menu.addItem(settingsItem)
         menu.addItem(item("시작 안내 보기…", #selector(showOnboarding)))
         menu.addItem(NSMenuItem(title: "바뀐 직후 한/영 키를 누르면 되돌려요", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "외부로 아무것도 보내지 않아요", action: nil, keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
+        if settings.isVisible { settings.reload() }
     }
 
     func item(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -260,9 +269,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             userOn.remove(id)
             userOff.insert(id)
         }
+        saveAppRules()
+    }
+
+    func saveAppRules() {
         defaults.set(Array(userOff).sorted(), forKey: "excludedApps")
         defaults.set(Array(userOn).sorted(), forKey: "includedApps")
         updateActive()
+    }
+
+    /// 사용자가 기본 설정과 다르게 켜거나 끈 앱
+    struct AppRule {
+        let id: String
+        let name: String
+        /// true면 기본으로 꺼지는 앱을 켠 것, false면 직접 끈 것
+        let on: Bool
+        let defaultOff: String?
+    }
+
+    var appRules: [AppRule] {
+        func rule(_ id: String, on: Bool) -> AppRule {
+            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            let name = url.map { FileManager.default.displayName(atPath: $0.path) } ?? id
+            return AppRule(id: id, name: name, on: on, defaultOff: AppRules.defaultOffReason(bundleID: id, url: url))
+        }
+        return (userOff.map { rule($0, on: false) } + userOn.map { rule($0, on: true) })
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// 설정 창에서 고른 앱: 기본으로 꺼지는 앱이면 켜고, 아니면 끔
+    func addAppRule(url: URL) {
+        guard let id = Bundle(url: url)?.bundleIdentifier, id != Bundle.main.bundleIdentifier else { return }
+        if AppRules.defaultOffReason(bundleID: id, url: url) != nil {
+            userOff.remove(id)
+            userOn.insert(id)
+        } else {
+            userOn.remove(id)
+            userOff.insert(id)
+        }
+        saveAppRules()
+    }
+
+    func removeAppRule(_ id: String) {
+        userOff.remove(id)
+        userOn.remove(id)
+        saveAppRules()
+    }
+
+    /// 단축키를 바꿈. nil이면 기본값으로 되돌림. 다른 단축키와 같으면 바꾸지 않고 false
+    func setShortcut(_ key: String, _ shortcut: Shortcut?) -> Bool {
+        guard let tap else { return false }
+        let isFix = key == Self.fixLastKey
+        let new = shortcut ?? (isFix ? KeyTap.defaultFix : KeyTap.defaultOnOff)
+        if new == (isFix ? tap.onOffShortcut : tap.fixShortcut) { return false }
+        if isFix { tap.fixShortcut = new } else { tap.onOffShortcut = new }
+        if shortcut == nil { defaults.removeObject(forKey: key) } else { defaults.set(new.text, forKey: key) }
+        Diag.shared.log("shortcut \(key) changed")
+        refresh()
+        return true
+    }
+
+    func forget(_ words: [LearnedWord]) {
+        words.forEach { tap?.session.forget($0) }
+        saveLearned()
+        refresh()
     }
 
     @objc func forgetWord(_ sender: NSMenuItem) {
@@ -307,6 +377,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func showOnboarding() { onboarding.show() }
+
+    @objc func showSettings() { settings.show() }
+
+    /// Opening the app again while it runs (Finder, Spotlight) shows the settings window,
+    /// since a menu-bar app has no other window to bring up.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { settings.show() }
+        return false
+    }
 
     @objc func openAccessibility() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)

@@ -15,8 +15,12 @@ final class KeyTap {
     var onToggleEnabled: () -> Void = {}
     /// 되돌리거나 고쳐서 기억할 단어가 바뀌었을 때
     var onLearn: () -> Void = {}
-    var onOffShortcut = Shortcut(code: USKeyboard.space, flags: [.maskControl, .maskAlternate, .maskShift])
-    var fixShortcut = Shortcut(code: USKeyboard.space, flags: [.maskAlternate, .maskShift])
+    static let defaultOnOff = Shortcut(code: USKeyboard.space, flags: [.maskControl, .maskAlternate, .maskShift])
+    static let defaultFix = Shortcut(code: USKeyboard.space, flags: [.maskAlternate, .maskShift])
+    var onOffShortcut = KeyTap.defaultOnOff
+    var fixShortcut = KeyTap.defaultFix
+    /// 설정 창에서 새 단축키를 받는 동안에는 지금 단축키를 가로채지 않음
+    var shortcutsSuspended = false
     private var tap: CFMachPort?
     /// 비밀번호 칸이라서 이 단어는 건드리지 않음
     private var skipWord = false
@@ -148,7 +152,7 @@ final class KeyTap {
             output.sawOwnEvent()
             return Unmanaged.passUnretained(event)
         }
-        if type == .keyDown {
+        if type == .keyDown, !shortcutsSuspended {
             let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
             if onOffShortcut.matches(event) {
                 if !repeated { DispatchQueue.main.async { self.onToggleEnabled() } }
