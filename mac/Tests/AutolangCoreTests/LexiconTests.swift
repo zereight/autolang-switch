@@ -146,8 +146,9 @@ final class FreeTailTests: XCTestCase {
     static let lexicon = Lexicon(
         english: ["ci", "pr", "api", "ale", "cor", "zzz", "work"],
         chat: ["ㅋㅋ", "ㅋㅋㅋ"],
-        tailKeys: ["rk"],
+        tailKeys: ["rk", "dmf", "fmf"],  // 가, 을, 를
         shortStems: ["ci", "pr"],
+        acronymMaxKeys: 6,
         freeStems: ["ci"]  // ale=믿, cor=책은 한국어 어절의 시작으로 흔해서 없음
     )
     static let koreanKeys: Set<String> = ["ekehfaus", "dhfflrh", "tmqslek", "dladmf", "woalTdjdy", "ekehf"]
@@ -183,6 +184,18 @@ final class FreeTailTests: XCTestCase {
             XCTAssertNil(split(keys, .en), keys)
             XCTAssertNil(split(keys, .ko), keys)
         }
+    }
+
+    /// 한글 모드로 친 믿을=ale+을, 책을=cor+을은 안 나눔. autolang/lexicon.py의 korean_start와 같은 계산
+    func testJosaSplitSkipsCommonKoreanStartInKoreanMode() {
+        XCTAssertNil(split("aledmf", .ko))
+        XCTAssertNil(split("cordmf", .ko))
+        XCTAssertEqual(split("aledmf", .en), Lexicon.Split(stem: "ale", tail: "dmf"))  // 영문 모드는 그대로
+        XCTAssertEqual(split("cifmf", .ko)?.text, "ci를")
+        XCTAssertEqual(split("TCfmf", .ko)?.text, "TC를")
+        XCTAssertEqual(split("apifmf", .ko)?.text, "api를")
+        let old = Lexicon(english: ["ale"], chat: [], tailKeys: ["dmf"])
+        XCTAssertEqual(old.split("aledmf", mode: .ko, predict: Self.predict), Lexicon.Split(stem: "ale", tail: "dmf"))
     }
 
     func testChatJamoStemShortTailAndWholeEnglishWordAreNotSplit() {

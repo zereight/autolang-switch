@@ -2,6 +2,8 @@
 
 1. 영어 단어 + 한국어 꼬리 (`low가`, `API를`): 토큰 하나를 한 언어로만 바꾸는 트리로는 `low가`가 나올 수 없어서,
    토큰 끝이 조사/어미의 영타이고 앞부분이 영어 사전 단어이면 앞은 영어, 뒤는 한글로 나눔.
+   한글 모드로 친 토큰 전체가 온전한 한글이면, 온전한 음절로 읽히는 앞부분은 7번의 free_stems에 있을 때만 나눔
+   (`믿을`=ale+을, `책을`=cor+을을 막음, korean_start).
 2. 한글 모드로 친 짧은 영어 단어 (`ㅣㅐㅈ`=low, `ㅔㅑ`=pi): 한글로 읽으면 낱모음이 남고 채팅 자모가 아니면 영어로 바꿈.
 3. 영문 모드로 친 짧은 한국어 단어 (`dh`=오, `dl`=이, `soRj`=내꺼): 두 글자 입력은 철자로 구분할 수 없어서(트리는 모두 P(KO) 0.68) 한국어와
    영어의 상대 빈도로 판정함. 한국어에서 흔하고 영어에서 거의 안 나오는 키(`dh`)만 바꾸고, `go`=해, `so`=내는 영어가 훨씬 흔해서 그대로 둠.
@@ -336,10 +338,26 @@ class Lexicon:
         if n < 3 or keys.lower() in self.english:
             return None
         best: Split | None = None
+        # 한글 모드에서만 봄: 영문 모드는 오판이 적고(0.024%), 막으면 gpt를·cmd에서 같은 개발 용어가 안 나뉨
+        whole_syllables = mode == "ko" and _is_syllables(en_to_ko(keys))
         for i in range(2, n):
-            if self.is_tail(keys[i:]) and self.is_stem(keys[:i], mode, det):
+            if (self.is_tail(keys[i:]) and self.is_stem(keys[:i], mode, det)
+                    and not (whole_syllables and self.korean_start(keys[:i]))):
                 best = Split(keys[:i], keys[i:])
         return best if best is not None else self.free_split(keys, mode, det)
+
+    def korean_start(self, stem: str) -> bool:
+        """한글 모드로 친 토큰 전체가 온전한 한글로 읽힐 때, 앞부분이 흔한 한국어 어절의 시작으로 읽혀 나누면 안 되는가 (`믿을`=ale+을, `책을`=cor+을).
+
+        앞부분이 온전한 음절로 읽히고 free_stems(한국어 어절 시작으로 드문 영어 단어)에 없으면 참. 약어 모양(TC)과
+        free_stems가 없는 예전 모델 파일에서는 거짓."""
+        if not self.free_stems or self.acronym_shape(stem):
+            return False
+        hangul = en_to_ko(stem)
+        if not _is_syllables(hangul):
+            return False
+        low = stem.lower()
+        return not (low in self.free_stems and hangul == en_to_ko(low))
 
     def is_free_stem(self, stem: str, keys: str) -> bool:
         """꼬리가 조사가 아닌 분리(7번)에서 앞부분으로 볼 수 있는 영어 단어인가. keys는 앞부분과 꼬리를 이어 붙인 토큰 전체."""

@@ -58,6 +58,20 @@ class FreeTailTest(unittest.TestCase):
         self.assertNotIn("cor", self.lex.free_stems)
         self.assertIn("ci", self.lex.free_stems)
 
+    def test_josa_split_skips_common_korean_start_in_korean_mode(self):
+        # 한글 모드로 친 믿을=ale+을, 책을=cor+을: 토큰 전체가 온전한 한글이고 앞부분이 흔한 한국어 시작
+        for word in ("믿을", "책을", "믿고"):
+            self.assertIsNone(self.split(ko_to_en(word), "ko"), word)
+        # 영문 모드는 그대로 나눔 (gpt를, cmd에서 같은 개발 용어를 지킴)
+        self.assertEqual(self.split(ko_to_en("믿을"), "en"), Split("ale", "dmf"))
+        # free_stems에 있는 앞부분(ci=챠)과 약어, 낱자모가 남는 앞부분은 한글 모드에서도 나눔
+        self.assertEqual(self.split("ci" + ko_to_en("를"), "ko").text(), "ci를")
+        self.assertEqual(self.split("TC" + ko_to_en("를"), "ko").text(), "TC를")
+        self.assertEqual(self.split("api" + ko_to_en("를"), "ko").text(), "api를")
+        # 예전 모델 파일(free_stems 없음)은 예전처럼 나눔
+        old = Lexicon.from_dict({k: v for k, v in self.lex.to_dict().items() if not k.startswith("free_")})
+        self.assertEqual(old.split(ko_to_en("믿을"), "ko", self.det), Split("ale", "dmf"))
+
     def test_chat_jamo_stem_is_not_split(self):
         # zzz=ㅋㅋㅋ + 재밌어요
         self.assertIsNone(self.split("zzz" + ko_to_en("재밌어요"), "ko"))
