@@ -85,6 +85,61 @@ final class LexiconTests: XCTestCase {
     }
 }
 
+/// 개발 약어 (css=ㅊㄴㄴ, sql=ㄴ비, dns=운, SQL=ㄴ삐). autolang/lexicon.py의 DEV_ABBR 규칙과 같은 계산
+final class DevAbbrTests: XCTestCase {
+    // 모델 파일이 정하는 값 그대로 둔 작은 사전: 낱자음 읽기 3키부터 풂(consonantOnlyMinLen 3), xml은 short_en에 있고 dns(운)와 sns(눈)는 한국어 단어와 겹쳐서 없음
+    static let lexicon = Lexicon(
+        english: ["css", "sql", "dns", "sns", "cd", "tr", "xml"],
+        chat: ["ㅋㅋ", "ㅅㄱ", "ㅇㅇㅇ"],
+        tailKeys: ["rk"],
+        shortEn: ["xml"],
+        consonantOnlyMinLen: 3,
+        devAbbr: ["dns", "sns", "sql", "css", "xml"]
+    )
+
+    func testThreeKeyReadingsWithStrayConsonantsAreRestored() {
+        for keys in ["css", "sql", "CSS", "SQL"] {  // ㅊㄴㄴ, ㄴ비, ㅊㄴㄴ, ㄴ삐
+            XCTAssertTrue(Self.lexicon.englishOnly(keys, mode: .ko), keys)
+            XCTAssertFalse(Self.lexicon.englishOnly(keys, mode: .en), keys)
+        }
+    }
+
+    func testTwoKeyConsonantReadingsStayKorean() {
+        XCTAssertFalse(Self.lexicon.englishOnly("cd", mode: .ko))  // ㅊㅇ
+        XCTAssertFalse(Self.lexicon.englishOnly("tr", mode: .ko))  // ㅅㄱ
+    }
+
+    func testLowercaseWholeSyllableAbbreviationNeedsToBeListed() {
+        XCTAssertTrue(Self.lexicon.shortEnglish("xml", mode: .ko))  // 틔
+        XCTAssertFalse(Self.lexicon.shortEnglish("dns", mode: .ko))  // 운: 한국어 단어이면 한국어를 우선함
+        XCTAssertFalse(Self.lexicon.shortEnglish("sns", mode: .ko))  // 눈
+    }
+
+    func testAllCapsAbbreviationIsRestoredEvenWhenTheReadingCollides() {
+        for keys in ["SNS", "DNS", "XML", "SQL", "CSS"] {
+            XCTAssertTrue(Self.lexicon.shortEnglish(keys, mode: .ko), keys)
+            XCTAssertFalse(Self.lexicon.shortEnglish(keys, mode: .en), keys)
+        }
+        for keys in ["Sns", "sNS", "SNSX", "SN2", "S", "TR"] {  // 일부만 대문자 / 목록에 없음 / 숫자 / 한 글자
+            XCTAssertFalse(Self.lexicon.shortEnglish(keys, mode: .ko), keys)
+        }
+    }
+
+    func testOldModelWithoutDevAbbrOrAllCapsList() {
+        let old = Lexicon(english: ["sns"], chat: [], tailKeys: [])
+        XCTAssertFalse(old.shortEnglish("SNS", mode: .ko))
+    }
+
+    func testSessionRestoresAllCapsAbbreviationAndFollowsIntoEnglishMode() {
+        let s = Session(mode: .ko, lexicon: Self.lexicon, decide: LexiconTests.predict)
+        var f = FakeField()
+        f.type(s, "SNS ")
+        XCTAssertEqual(f.text, "SNS ")
+        XCTAssertEqual(s.mode, .en)
+        XCTAssertEqual(s.lastLexicon?.stem, 3)
+    }
+}
+
 /// 영어 단어 + 띄어쓰기 없이 붙은 한국어 (ci다돌면): 조사 목록에 없는 꼬리. autolang/lexicon.py의 free_split과 같은 계산
 final class FreeTailTests: XCTestCase {
     // 키: 다돌면=ekehfaus, 올리고=dhfflrh, 믿습니다=ale+tmqslek, 책임을=cor+dladmf, 재밌어요=woalTdjdy, 다돌=ekehf
@@ -307,7 +362,12 @@ final class LexiconSessionTests: XCTestCase {
     func testShortEnglishNeedsTheListedReadingAndKoreanMode() {
         let lex = LexiconTests.lexicon
         XCTAssertTrue(lex.shortEnglish("CI", mode: .ko))
-        XCTAssertFalse(lex.shortEnglish("The", mode: .ko))  // 쏟: 목록을 고른 소문자 읽기(솓)와 다름
+        XCTAssertFalse(lex.shortEnglish("The", mode: .ko))  // 쏟: 첫 글자만 대문자이고 읽기가 소문자(솓)와 다름
+        XCTAssertTrue(lex.shortEnglish("tHe", mode: .ko))  // H는 읽기가 같음
+        XCTAssertTrue(lex.shortEnglish("THE", mode: .ko))  // 모든 글자가 대문자이면 읽기가 달라도 영어로 봄
+        XCTAssertFalse(lex.shortEnglish("THE", mode: .en))
+        XCTAssertFalse(lex.shortEnglish("T", mode: .ko))  // 한 글자
+        XCTAssertFalse(lex.shortEnglish("T2", mode: .ko))  // 숫자가 섞임
         XCTAssertFalse(lex.shortEnglish("ci", mode: .en))
         XCTAssertFalse(lex.shortEnglish("go", mode: .ko))  // 해
     }

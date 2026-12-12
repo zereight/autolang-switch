@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from autolang.engine import en_to_ko, ko_to_en
-from autolang.lexicon import Lexicon, Split
+from autolang.lexicon import CONSONANT_ONLY_MIN_LEN, DEV_ABBR, Lexicon, Split
 
 ENGLISH = ["low", "react", "api", "git", "pi", "in", "work", "ui", "tr", "hmm", "go", "bb", "zz", "sha", "tlv", "push"]
 KOREAN = ["ㅋㅋ", "ㅠㅠ", "ㄱㅅ", "안녕", "ㅅㄱ"]
@@ -339,8 +339,17 @@ class ShortEnglishTest(unittest.TestCase):
         self.assertFalse(self.lex.short_english("a", "ko"))  # 키 1개
 
     def test_shift_changes_the_reading_so_it_is_not_the_listed_one(self):
-        self.assertFalse(self.lex.short_english("The", "ko"))  # 쏟: 목록을 고른 소문자 읽기(솓)와 다름
-        self.assertFalse(self.lex.short_english("THE", "ko"))  # 쏘ㄸ: 소문자 읽기(솓)와 다름
+        # 첫 글자만 대문자인 The는 문장 첫머리의 대문자일 수 있어서 읽기가 달라지면(쏟 != 솓) 제외함
+        self.assertFalse(self.lex.short_english("The", "ko"))
+        self.assertTrue(self.lex.short_english("tHe", "ko"))  # H는 읽기가 같아서 목록의 the와 같음
+
+    def test_all_caps_token_is_english_even_when_shift_changes_the_reading(self):
+        # THE=쏘ㄸ: 한국어를 모든 글자에 Shift를 눌러 칠 일이 없어서 영어로 봄
+        self.assertTrue(self.lex.short_english("THE", "ko"))
+        self.assertFalse(self.lex.short_english("THE", "en"))
+        self.assertFalse(self.lex.short_english("DO", "ko"))  # 목록에 없음 (do=애는 한국어 목록에 있음)
+        self.assertFalse(self.lex.short_english("T", "ko"))  # 한 글자
+        self.assertFalse(self.lex.short_english("T2", "ko"))  # 숫자가 섞임
 
     def test_roundtrip_and_old_models(self):
         self.assertEqual(Lexicon.from_dict(self.lex.to_dict()).short_en, self.lex.short_en)
@@ -463,6 +472,68 @@ class TypingPrefixTest(unittest.TestCase):
         # 앞부분만 있거나(push), 두 글자 앞부분(pi + ...)이거나, 꼬리가 아닌 것
         for keys in ("push", "pirk", "pushxx", "dkssud"):
             self.assertFalse(self.lex.stem_with_partial_tail(keys), keys)
+
+
+class DevAbbrTest(unittest.TestCase):
+    """개발 약어 (css=ㅊㄴㄴ, sql=ㄴ비, dns=운, SQL=ㄴ삐)"""
+
+    def setUp(self):
+        # 운(dns)은 180번, 신(tls)은 296번, 눈(sns)은 918번 나옴: 모두 DEV_ABBR_KO_MAX(100) 이상이라 소문자로는 한국어 단어로 봄
+        counts = {"운": 180, "눈": 918, "신": 296, "해": 13611, "안녕": 1000}
+        self.lex = Lexicon.build(ENGLISH, ["운", "눈", "ㅋㅋ", "안녕"], ko_counts=counts)
+
+    def test_abbreviations_are_in_the_english_dictionary_by_definition(self):
+        for k in ("css", "sql", "aws", "xml", "dns", "ssh", "tsx"):
+            self.assertIn(k, self.lex.english)
+        self.assertEqual(self.lex.dev_abbr, frozenset(DEV_ABBR))
+
+    def test_three_key_reading_with_only_consonants_is_restored(self):
+        # css=ㅊㄴㄴ, aws=ㅁㅈㄴ: 채팅 약어(2키 ㅅㄱ)와 달리 3키부터 영어 단어로 봄
+        self.assertEqual(CONSONANT_ONLY_MIN_LEN, 3)
+        for keys in ("css", "aws", "tsx"):
+            with self.subTest(keys=keys):
+                self.assertTrue(self.lex.english_only(keys, "ko"))
+        self.assertFalse(self.lex.english_only("cd", "ko"))  # 2키 ㅊㅇ은 채팅 모양이라 계속 막음
+        # 채팅 자모와 같은 자모 반복은 3키여도 막음
+        lex = Lexicon.build(["ddd", "ewq"], ["ㅇㅇㅇ", "ㅊㅇㄷ", "ㅋㅋ"])
+        self.assertFalse(lex.english_only("ddd", "ko"))  # ㅇㅇㅇ: 반복
+        lex2 = Lexicon.build(["ewq"], ["ㄷㅈㅂ"])
+        self.assertFalse(lex2.english_only("ewq", "ko"))  # ㄷㅈㅂ: 채팅 목록에 있음
+
+    def test_stray_consonant_plus_syllable_reading_is_restored(self):
+        for keys in ("sql", "gcp", "tcp", "sdk", "ssl", "cdk"):
+            with self.subTest(keys=keys):
+                self.assertTrue(self.lex.english_only(keys, "ko"))
+
+    def test_lowercase_whole_syllable_abbreviation_is_restored_unless_it_is_a_common_korean_word(self):
+        for keys in ("xml", "rpc", "vpc"):  # 틔 겣 펯: 한국어 단어가 아님
+            with self.subTest(keys=keys):
+                self.assertTrue(self.lex.short_english(keys, "ko"), keys)
+        for keys in ("dns", "tls", "sns", "go"):  # 운(180), 신(296), 눈(918), 해(13,611): 실제 한국어 단어이면 한국어를 우선함
+            with self.subTest(keys=keys):
+                self.assertFalse(self.lex.short_english(keys, "ko"), keys)
+
+    def test_all_caps_abbreviation_is_restored_even_when_the_reading_collides(self):
+        for keys in ("SQL", "AWS", "DNS", "SNS", "TLS", "RPC", "EKS", "CSS"):
+            with self.subTest(keys=keys):
+                self.assertTrue(self.lex.short_english(keys, "ko"), keys)
+                self.assertFalse(self.lex.short_english(keys, "en"), keys)
+
+    def test_not_an_abbreviation_is_left_alone(self):
+        for keys in ("DH", "AB", "Xyz", "SQLX", "sq1", "S"):
+            with self.subTest(keys=keys):
+                self.assertFalse(self.lex.short_english(keys, "ko"), keys)
+
+    def test_old_models_without_dev_abbr(self):
+        old = self.lex.to_dict()
+        del old["dev_abbr"]
+        self.assertFalse(Lexicon.from_dict(old).short_english("SNS", "ko"))
+        self.assertEqual(Lexicon.from_dict(self.lex.to_dict()).dev_abbr, self.lex.dev_abbr)
+
+    def test_no_counts_means_only_the_all_caps_rule(self):
+        lex = Lexicon.build(ENGLISH, KOREAN)
+        self.assertFalse(lex.short_english("xml", "ko"))
+        self.assertTrue(lex.short_english("XML", "ko"))
 
 
 if __name__ == "__main__":
