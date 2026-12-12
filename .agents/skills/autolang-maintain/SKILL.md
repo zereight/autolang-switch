@@ -7,7 +7,7 @@ description: Verify, PR, merge, version-bump and publish a GitHub release for th
 
 `.github/workflows/test.yml`이 PR과 main push에서 단위 시험만 돌림: macOS에서 `swift test`, Ubuntu에서 `python3 -I -m unittest discover -s tests -t .`.
 `mac/`, `autolang/`, `tests/`가 바뀔 때만 돌아서 문서나 스킬만 바꾼 PR에는 체크가 붙지 않음. 모델과 데이터가 저장소에 없어서 그것이 필요한 시험(Swift 3개, Python 8개)은 건너뜀.
-`.github/workflows/app.yml`은 `mac/`가 바뀐 PR·main push와 릴리스 게시 때 최신 릴리스 dmg에서 모델을 꺼내(릴리스 본문의 sha256 앞 12자리와 대조) universal 앱을 빌드하고, 릴리스 게시 때는 올린 dmg 2개(체크섬, 아키텍처, 서명, 버전, 네트워크 심볼)도 검사함. 빌드한 앱은 실행 기록에 `Autolang-app` zip으로 남음.
+`.github/workflows/app.yml`은 `mac/`가 바뀐 PR·main push와 릴리스 게시 때 최신 릴리스 dmg에서 모델을 꺼내(릴리스 본문의 sha256 앞 12자리와 대조) arm64 앱을 빌드하고(Apple 칩 전용, Intel은 0.1.7까지), 릴리스 게시 때는 올린 dmg(체크섬, 아키텍처, 서명, 버전, 네트워크 심볼)도 검사함. 빌드한 앱은 실행 기록에 `Autolang-app` zip으로 남음.
 그 밖의 검증(아래 표)과 릴리스는 이 스킬의 절차로 로컬에서 함. 머지와 배포는 사용자가 그 동사를 말했을 때만 함.
 
 ## 1. 검증 (머지 전)

@@ -3,14 +3,13 @@
 #   SIGN_IDENTITY="Apple Development: ..." ./scripts/build_app.sh
 #   SIGN_IDENTITY="Developer ID Application: 이름 (팀ID)" ...: 배포용. 공증은 scripts/release.sh가 함
 #   INSTALL=1 ...: /Applications/Autolang.app으로도 복사함 (로그인 시 자동 실행은 이 위치에서 켜는 것이 안전함)
-#   UNIVERSAL=1 ...: arm64와 x86_64를 한 실행 파일에 넣음 (배포용, scripts/release.sh가 씀)
+# Apple 칩(arm64)만 지원함. Intel Mac에서 빌드해도 arm64 실행 파일을 만듦
 set -euo pipefail
 cd "$(dirname "$0")/.."
 model=../models/detector.json
 [ -f "$model" ] || { echo "missing $model: run scripts/train.py first" >&2; exit 1; }
 # 결과 폴더는 Xcode 버전마다 다름 (.build/apple/Products/Release, .build/out/Products/Release 등): SwiftPM에게 물어봄
-args=(-c release --product AutolangApp)
-[ "${UNIVERSAL:-}" = 1 ] && args+=(--arch arm64 --arch x86_64)
+args=(-c release --product AutolangApp --arch arm64)
 xcrun swift build "${args[@]}"
 bin=$(xcrun swift build "${args[@]}" --show-bin-path)/AutolangApp
 app=build/Autolang.app
@@ -24,6 +23,7 @@ cp "$model" "$app/Contents/Resources/detector.json"
 stamp=()
 [ -n "${SIGN_IDENTITY:-}" ] && [ "$SIGN_IDENTITY" != - ] && stamp=(--timestamp)
 codesign --force --options runtime ${stamp[@]+"${stamp[@]}"} --sign "${SIGN_IDENTITY:--}" "$app"
+[ "$(lipo -archs "$app/Contents/MacOS/Autolang")" = arm64 ] || { echo "arm64 실행 파일이 아님" >&2; exit 1; }
 ./scripts/check_no_network.sh "$app/Contents/MacOS/Autolang"
 echo "built $app ($(lipo -archs "$app/Contents/MacOS/Autolang"))"
 if [ "${INSTALL:-}" = 1 ]; then

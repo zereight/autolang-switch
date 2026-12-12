@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 배포용 Autolang.app을 아키텍처별 dmg(Apple Silicon용 arm64, Intel용 x86_64)로 만듦.
+# 배포용 Autolang.app을 Apple 칩(arm64) 전용 dmg로 만듦. Intel Mac은 지원하지 않음.
 # dmg를 열면 Autolang.app과 Applications 바로가기가 보여서 끌어다 놓으면 설치됨.
-#   ./scripts/release.sh            # mac/dist/Autolang-<버전>-<arch>.dmg 와 SHA256SUMS.txt만 만듦 (올리지 않음)
+#   ./scripts/release.sh            # mac/dist/Autolang-<버전>-arm64.dmg 와 SHA256SUMS.txt만 만듦 (올리지 않음)
 #   PUBLISH=1 ./scripts/release.sh  # 위에 더해 GitHub Release v<버전>을 만들고 dmg를 붙임 (gh 필요)
 #   DRAFT=1 PUBLISH=1 ...           # 초안으로 올림. GitHub에서 확인한 뒤 직접 공개함
 #   REPLACE_DRAFT=1 PUBLISH=1 ...   # 같은 버전의 초안이 이미 있으면 지우고 다시 만듦 (공개된 릴리스는 건드리지 않음)
@@ -9,14 +9,13 @@
 #                                   # Developer ID로 서명하고 Apple 공증을 받아 앱과 dmg에 붙임(staple). 받는 사람이 xattr 없이 열 수 있음.
 #                                   # NOTARY_PROFILE은 xcrun notarytool store-credentials로 키체인에 저장한 이름임
 # 버전은 Resources/Info.plist의 CFBundleShortVersionString을 따름. 올리기 전에 이 값을 먼저 올릴 것.
-# 한 번 universal로 빌드한 뒤 lipo -thin으로 나누므로 두 dmg의 코드는 같고, 나눈 뒤 다시 서명함.
 # 모델(models/detector.json)은 로컬에서 학습한 것을 그대로 넣음. 데이터가 매일 바뀌는 Homebrew API를 쓰므로
 # CI에서 새로 학습하지 않고, 벤치마크로 확인한 모델을 올리려고 로컬 빌드로 둠.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
 tag=v$version
-archs=(arm64 x86_64)
+archs=(arm64)
 replace_draft=0
 
 # 서명 방식: ad-hoc(-), 인증서, 인증서 + 공증
@@ -75,7 +74,7 @@ if [ "${PUBLISH:-}" = 1 ]; then
     fi
 fi
 
-UNIVERSAL=1 ./scripts/build_app.sh
+./scripts/build_app.sh
 
 rm -rf dist
 mkdir -p dist
@@ -89,9 +88,6 @@ for arch in "${archs[@]}"; do
     # 확장 속성을 빼고 복사해야 ._ 찌꺼기 파일이 안 생김
     ditto --norsrc --noextattr --noqtn --noacl build/Autolang.app "$root/Autolang.app"
     bin=$root/Autolang.app/Contents/MacOS/Autolang
-    lipo "$bin" -thin "$arch" -output "$bin.thin"
-    mv "$bin.thin" "$bin"
-    chmod 755 "$bin"
     [ "$(lipo -archs "$bin")" = "$arch" ] || { echo "$arch 실행 파일이 아님" >&2; exit 1; }
     codesign --force --options runtime ${stamp[@]+"${stamp[@]}"} --sign "$identity" "$root/Autolang.app"
     codesign --verify --deep --strict "$root/Autolang.app"
@@ -146,16 +142,13 @@ done
 (cd dist && shasum -a 256 Autolang-"$version"-*.dmg > SHA256SUMS.txt)
 model_sha=$(shasum -a 256 ../models/detector.json | cut -c1-12)
 arm_sha=$(grep -- "-arm64.dmg" dist/SHA256SUMS.txt | cut -d' ' -f1)
-x86_sha=$(grep -- "-x86_64.dmg" dist/SHA256SUMS.txt | cut -d' ' -f1)
 
 {
     # 이번 버전의 변경 사항 (mac/release-notes/<버전>.md)이 있으면 맨 위에 붙임
     if [ -f "release-notes/$version.md" ]; then cat "release-notes/$version.md"; fi
     cat <<EOF
 ## 설치
-1. 내 Mac에 맞는 dmg를 받음. Apple 메뉴 > 이 Mac에 관하여에서 칩이 Apple M1 같은 Apple 칩이면 arm64, 프로세서가 Intel이면 x86_64임
-   - Apple Silicon (M1 이후): \`Autolang-$version-arm64.dmg\`
-   - Intel: \`Autolang-$version-x86_64.dmg\`
+1. \`Autolang-$version-arm64.dmg\`를 받음. Apple 칩(M1 이후) Mac 전용이고 Intel Mac은 지원하지 않음
 2. dmg를 열고 \`Autolang.app\`을 \`Applications\` 폴더로 끌어다 놓음
 $(if [ "$notarize" = 1 ]; then
     echo "3. Apple 공증을 받은 빌드라서 처음 열 때 \"인터넷에서 받은 앱\" 확인 창만 뜸. 열기를 누름"
@@ -166,7 +159,7 @@ else
 fi)
 4. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 Autolang을 켬
 
-macOS 13 이상. 다른 한영 자동 전환 앱과 같이 켜면 안 됨.
+macOS 13 이상, Apple 칩 Mac. 다른 한영 자동 전환 앱과 같이 켜면 안 됨.
 네트워크를 쓰지 않음 (빌드할 때 실행 파일의 네트워크 심볼을 검사함).
 
 ## 데이터 출처
@@ -178,7 +171,6 @@ macOS 13 이상. 다른 한영 자동 전환 앱과 같이 켜면 안 됨.
 ## 검증
 \`shasum -a 256 -c SHA256SUMS.txt\`로 확인함.
 - \`Autolang-$version-arm64.dmg\`: \`$arm_sha\`
-- \`Autolang-$version-x86_64.dmg\`: \`$x86_sha\`
 - 모델 \`detector.json\` sha256 앞 12자리: \`$model_sha\`
 EOF
 } > dist/notes.md
