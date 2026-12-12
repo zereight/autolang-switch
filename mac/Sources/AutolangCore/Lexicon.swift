@@ -12,6 +12,9 @@
 //    절반 이상이 낱자모이며, ㅠㅜㅡ가 아닌 낱모음이 있고 같은 글자가 이어지지 않으면 영어로 되돌림 (autolang/lexicon.py의 english_shape).
 // 4. 한글 모드로 친 짧은 영어 단어 (`ci`=챠, `the`=솓): 한글로 읽은 것이 한국어 목록에 없고 영어 자막에서 흔한 키(short_en)이면 영어로 되돌림.
 //    영어로 되돌리고 모드도 영어로 넘어감 (한글 모드로 친 영어 문장의 다음 단어부터 영어로 쳐지게).
+// 7. 영어 단어 바로 뒤에 띄어쓰기 없이 붙은 한국어 (`ci다돌면`, `PR올리고`): 1번과 같은 분리인데 꼬리가 조사/어미 목록에 없음.
+//    꼬리는 한글로 읽으면 온전한 음절이고 트리의 P(KO)가 아주 높아야 하고, 앞부분은 한국어 어절의 시작으로 드물어야 함 (free_stems).
+//    1번으로 안 나뉠 때만 씀 (autolang/lexicon.py의 free_split).
 // 5. 영어 단어 바로 뒤에 떨어져 온 조사와 부사 (`ci eh`=ci 도, `ci Eh`=ci 또): 대상 낱말(context_words)은 여기서 읽고 키가 한글로 읽은 결과로 맞춤.
 //    앞 단어가 영어인지는 Session이 판단함.
 
@@ -27,6 +30,10 @@ public final class Lexicon: Decodable, @unchecked Sendable {
     let shortEn: Set<String>
     /// 영어 단어 바로 뒤에서 한글로 볼 낱말 (도, 로, 또). 예전 모델 파일에는 없음
     let contextWords: Set<String>
+    /// 한글로 읽으면 온전한 음절이지만 한국어 어절의 시작으로는 드문 영어 단어의 키 (ci=챠, 소문자). 예전 모델 파일에는 없음
+    let freeStems: Set<String>
+    let freeTailMinKeys: Int
+    let freeTailPKoMin: Double
     let shortStems: Set<String>
     let minStem: Int
     let stemPKoMax: Double
@@ -48,6 +55,9 @@ public final class Lexicon: Decodable, @unchecked Sendable {
         case shortKo = "short_ko"
         case shortEn = "short_en"
         case contextWords = "context_words"
+        case freeStems = "free_stems"
+        case freeTailMinKeys = "free_tail_min_keys"
+        case freeTailPKoMin = "free_tail_p_ko_min"
         case shortStems = "short_stems"
         case minStem = "min_stem"
         case stemPKoMax = "stem_p_ko_max"
@@ -68,6 +78,9 @@ public final class Lexicon: Decodable, @unchecked Sendable {
         shortKo = Set(try c.decodeIfPresent([String].self, forKey: .shortKo) ?? [])
         shortEn = Set(try c.decodeIfPresent([String].self, forKey: .shortEn) ?? [])
         contextWords = Set(try c.decodeIfPresent([String].self, forKey: .contextWords) ?? [])
+        freeStems = Set(try c.decodeIfPresent([String].self, forKey: .freeStems) ?? [])
+        freeTailMinKeys = try c.decodeIfPresent(Int.self, forKey: .freeTailMinKeys) ?? 6
+        freeTailPKoMin = try c.decodeIfPresent(Double.self, forKey: .freeTailPKoMin) ?? 0.97
         shortStems = Set(try c.decode([String].self, forKey: .shortStems))
         minStem = try c.decode(Int.self, forKey: .minStem)
         stemPKoMax = try c.decode(Double.self, forKey: .stemPKoMax)
@@ -84,13 +97,17 @@ public final class Lexicon: Decodable, @unchecked Sendable {
     public init(english: [String], chat: [String], tailKeys: [String], shortKo: [String] = [], shortEn: [String] = [],
                 contextWords: [String] = [], shortStems: [String] = ["ui", "ux", "io"],
                 minStem: Int = 3, stemPKoMax: Double = 0.5, enStemPKoMax: Double = 0.05, consonantOnlyMinLen: Int = 4,
-                shapePEnMin: Double? = nil, acronymMaxKeys: Int? = nil) {
+                shapePEnMin: Double? = nil, acronymMaxKeys: Int? = nil,
+                freeStems: [String] = [], freeTailMinKeys: Int = 6, freeTailPKoMin: Double = 0.97) {
         self.english = Set(english.map { $0.lowercased() })
         self.chat = Set(chat)
         self.tailKeys = Set(tailKeys)
         self.shortKo = Set(shortKo)
         self.shortEn = Set(shortEn)
         self.contextWords = Set(contextWords)
+        self.freeStems = Set(freeStems)
+        self.freeTailMinKeys = freeTailMinKeys
+        self.freeTailPKoMin = freeTailPKoMin
         self.shortStems = Set(shortStems)
         self.minStem = minStem
         self.stemPKoMax = stemPKoMax
@@ -146,6 +163,43 @@ public final class Lexicon: Decodable, @unchecked Sendable {
             guard isTail(tail) else { continue }
             let stem = String(chars[..<i])
             if isStem(stem, mode: mode, predict: predict) { best = Split(stem: stem, tail: tail) }
+        }
+        return best ?? freeSplit(chars, mode: mode, predict: predict)
+    }
+
+    /// 온전한 한글 음절로만 된 글자 (낱자모가 없음)
+    static func isSyllables(_ s: String) -> Bool {
+        !s.isEmpty && s.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) }
+    }
+
+    /// 꼬리가 조사가 아닌 분리(7번)에서 앞부분으로 볼 수 있는 영어 단어인가. keys는 앞부분과 꼬리를 이어 붙인 토큰 전체.
+    func isFreeStem(_ stem: String, keys: String) -> Bool {
+        guard stem.allSatisfy({ $0.isASCII && $0.isLetter }) else { return false }
+        let hangul = Dubeolsik.toHangul(stem)
+        let low = stem.lowercased()
+        if Self.isSyllables(hangul) {
+            // Shift로 읽기가 달라지는 키(The)는 목록을 고른 소문자 읽기와 다르므로 제외함
+            return freeStems.contains(low) && hangul == Dubeolsik.toHangul(low)
+        }
+        // 낱자모가 남는 앞부분(pr=ㅔㄱ)은 채팅 자모나 반복이 아니고, 이어 붙여 읽어도 낱자모가 남을 때만
+        let repeated = hangul.count >= 2 && Set(hangul).count == 1
+        return !chat.contains(hangul) && !repeated && !Self.isSyllables(Dubeolsik.toHangul(keys))
+    }
+
+    /// 영어 앞부분 + 띄어쓰기 없이 붙은 한국어 (`ci다돌면`). 꼬리는 freeTailMinKeys키 이상이고, 한글로 읽으면 온전한 음절이며,
+    /// 트리의 P(KO)가 freeTailPKoMin 이상이어야 함. 앞부분은 isStem과 isFreeStem을 모두 통과해야 함. 가장 긴 앞부분을 고름.
+    func freeSplit(_ chars: [Character], mode: InputMode, predict: (String, InputMode) -> Prediction) -> Split? {
+        let n = chars.count
+        guard !freeStems.isEmpty, n - freeTailMinKeys >= 2 else { return nil }  // 예전 모델 파일(free_stems 없음)에서는 쓰지 않음
+        let keys = String(chars)
+        var best: Split?
+        for i in 2...(n - freeTailMinKeys) {
+            let stem = String(chars[..<i])
+            let tail = String(chars[i...])
+            if Self.isSyllables(Dubeolsik.toHangul(tail)), isFreeStem(stem, keys: keys),
+               predict(tail, mode).pKo >= freeTailPKoMin, isStem(stem, mode: mode, predict: predict) {
+                best = Split(stem: stem, tail: tail)
+            }
         }
         return best
     }
