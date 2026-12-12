@@ -100,15 +100,20 @@ for arch in "${archs[@]}"; do
     [ "$notarize" = 1 ] && notarize "$root/Autolang.app"
     ln -s /Applications "$root/Applications"
     cp Resources/AppIcon.icns "$root/.VolumeIcon.icns"
+    # 변경 기록을 끄는 표시(no_log)를 처음 마운트하기 전부터 넣어 둠. 마운트한 뒤에 지우고 다시 만들면
+    # fseventsd가 그 사이에 폴더를 먼저 만들거나 UUID 파일을 써서 실패함
+    mkdir -p "$root/.fseventsd"
+    touch "$root/.fseventsd/no_log"
 
     # 쓰기 가능한 이미지로 만들어 볼륨 아이콘을 켜고 Spotlight 흔적을 지운 뒤 압축본으로 바꿈
     hdiutil create -quiet -volname Autolang -srcfolder "$root" -fs HFS+ -format UDRW -ov "$tmp"
     mkdir -p "$mnt"
     hdiutil attach -quiet "$tmp" -mountpoint "$mnt" -nobrowse -noautoopen -readwrite
     xcrun SetFile -a C "$mnt"
-    # macOS가 볼륨을 분리할 때 남기는 변경 기록을 끔 (no_log). 이미지를 마운트하면 .fseventsd 폴더 자체는 생김
-    rm -rf "$mnt/.fseventsd" "$mnt/.Spotlight-V100" "$mnt/.Trashes"
-    mkdir "$mnt/.fseventsd"
+    # Spotlight 흔적을 지우고, .fseventsd에는 no_log만 남김 (지우고 다시 만들지 않음)
+    rm -rf "$mnt/.Spotlight-V100" "$mnt/.Trashes"
+    mkdir -p "$mnt/.fseventsd"
+    find "$mnt/.fseventsd" -mindepth 1 ! -name no_log -exec rm -rf {} +
     touch "$mnt/.fseventsd/no_log"
     sync
     # fseventsd가 no_log와 상관없이 볼륨 UUID 파일을 늦게 쓸 때가 있음 (변경 기록이 아니라 임의 UUID 하나). 분리 직전에 지움
